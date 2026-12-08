@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import Task from "../../models/Task.js";
 import {
   clamp,
   daysUntil,
@@ -52,6 +53,33 @@ describe("workosScoring Service", () => {
       expect(classifyPriority(75)).toBe("High");
       expect(classifyPriority(50)).toBe("Medium");
       expect(classifyPriority(20)).toBe("Low");
+    });
+  });
+
+  describe("delayTolerancePenalty()", () => {
+    it("gives zero tolerance penalty to Critical and High priority tasks", () => {
+      expect(delayTolerancePenalty("Critical")).toBe(0);
+      expect(delayTolerancePenalty("High")).toBe(0);
+      expect(delayTolerancePenalty("Medium")).toBe(4);
+      expect(delayTolerancePenalty("Low")).toBe(8);
+    });
+  });
+
+  describe("strategicAlignmentPoints() & daysUntil()", () => {
+    it("scales goal links up to 10 points and computes signed day deltas", () => {
+      expect(strategicAlignmentPoints(0)).toBe(0);
+      expect(strategicAlignmentPoints(5)).toBe(10);
+      expect(strategicAlignmentPoints(12)).toBe(10);
+      const twoDaysAhead = new Date(Date.now() + 2 * 86400000);
+      expect(daysUntil(twoDaysAhead)).toBeGreaterThan(1.9);
+    });
+  });
+
+  describe("Task model Critical priority support", () => {
+    it("includes Critical in Task priority schema enum", () => {
+      const priorityPath = Task.schema.path("priority") as { enumValues?: string[] };
+      expect(priorityPath.enumValues).toContain("Critical");
+      expect(priorityPath.enumValues).toEqual(["Low", "Medium", "High", "Critical"]);
     });
   });
 

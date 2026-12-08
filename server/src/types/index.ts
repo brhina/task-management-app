@@ -20,7 +20,7 @@ export interface ITask {
   _id: string;
   title: string;
   description: string;
-  priority: "Low" | "Medium" | "High";
+  priority: "Low" | "Medium" | "High" | "Critical";
   status: "Pending" | "In Progress" | "In Review" | "Completed";
   dueDate: Date;
   assignedTo: string | IUser;

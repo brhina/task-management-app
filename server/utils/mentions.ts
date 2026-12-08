@@ -1,21 +1,11 @@
 import User from "../models/User.js";
-import OrgMembership from "../models/OrgMembership.js";
 
-/** Resolve @Name tokens in text to user IDs within an org */
-export async function resolveMentions(
-  content: string,
-  orgId: string,
-): Promise<string[]> {
+/** Resolve @Name tokens in text to user IDs */
+export async function resolveMentions(content: string): Promise<string[]> {
   const names = [...content.matchAll(/@([\w.\-]+)/g)].map((m) => m[1]);
   if (names.length === 0) return [];
 
-  const memberships = await OrgMembership.find({
-    orgId,
-    status: "Active",
-  }).select("userId");
-  const userIds = memberships.map((m) => m.userId);
   const users = await User.find({
-    _id: { $in: userIds },
     $or: names.map((n) => ({
       name: new RegExp(`^${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i"),
     })),
