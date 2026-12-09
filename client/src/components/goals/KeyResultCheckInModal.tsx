@@ -1,6 +1,6 @@
 import { useState, useEffect, type FormEvent } from 'react';
 import Modal from '../common/Modal';
-import api from '../../utils/axios';
+import api, { getApiErrorMessage } from '../../utils/axios';
 import { apiPaths } from '../../utils/apiPaths';
 import type { KeyResult, KeyResultStatus } from '../../types';
 
@@ -56,8 +56,8 @@ export default function KeyResultCheckInModal({
       });
       onUpdated();
       onClose();
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to update Key Result progress');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to update Key Result progress'));
     } finally {
       setSaving(false);
     }
@@ -103,7 +103,7 @@ export default function KeyResultCheckInModal({
           </div>
           <div className="h-2 rounded-full bg-gray-200 overflow-hidden mb-2">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-violet-500 to-indigo-500 transition-all duration-300"
+              className="h-full rounded-full bg-gradient-to-r from-primary to-emerald-500 transition-all duration-300"
               style={{ width: `${currentPct}%` }}
             />
           </div>

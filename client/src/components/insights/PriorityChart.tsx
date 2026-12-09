@@ -10,133 +10,140 @@ import {
 } from 'recharts';
 
 interface PriorityData {
+  critical?: number;
   high?: number;
   medium?: number;
   low?: number;
 }
 
 const PRIORITY_META = [
-  { key: 'high', label: 'High', color: '#F43F5E', gradient: 'url(#gradHigh)' },
-  { key: 'medium', label: 'Medium', color: '#F59E0B', gradient: 'url(#gradMedium)' },
-  { key: 'low', label: 'Low', color: '#10B981', gradient: 'url(#gradLow)' },
-];
+  { key: 'critical', label: 'Critical', gradient: 'url(#gradCritical)' },
+  { key: 'high', label: 'High', gradient: 'url(#gradHigh)' },
+  { key: 'medium', label: 'Medium', gradient: 'url(#gradMedium)' },
+  { key: 'low', label: 'Low', gradient: 'url(#gradLow)' },
+] as const;
 
 function toNumber(value: unknown): number {
-  if (typeof value !== 'number') return 0;
-  if (!Number.isFinite(value)) return 0;
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
   return value;
 }
 
-function ChartTooltip({ active, payload }: { active?: boolean; payload?: any[] }) {
+function ChartTooltip({ active, payload }: { active?: boolean; payload?: Array<{ name?: string; value?: number; payload?: { total?: number } }> }) {
   if (!active || !payload?.length) return null;
   const item = payload[0];
   const name = String(item?.name ?? '');
   const value = toNumber(item?.value);
   const total = toNumber(item?.payload?.total);
   const pct = total > 0 ? Math.round((value / total) * 100) : 0;
+
   return (
-    <div className="rounded-xl border border-gray-200 bg-white/90 backdrop-blur px-4 py-3 shadow-xl">
-      <div className="text-xs text-slate-500 mb-1">{name} priority</div>
-      <div className="flex items-baseline gap-2">
-        <span className="text-xl font-bold text-slate-800 tabular-nums">{value}</span>
-        <span className="text-xs text-slate-500">tasks</span>
-        <span className="text-xs text-slate-500 ml-1">({pct}%)</span>
+    <div className="rounded-xl border border-gray-200 bg-white/95 backdrop-blur px-4 py-2.5 shadow-lg">
+      <div className="text-xs font-medium text-slate-500 mb-0.5">{name} priority</div>
+      <div className="flex items-baseline gap-1.5">
+        <span className="text-lg font-bold text-slate-800 tabular-nums">{value}</span>
+        <span className="text-xs text-slate-500">tasks ({pct}%)</span>
       </div>
     </div>
   );
 }
 
-function BarLabel(props: any) {
-  const { x, y, width, value } = props;
-  if (!value || value === 0) return null;
-  return (
-    <text
-      x={x + width / 2}
-      y={y - 8}
-      fill="#94a3b8"
-      textAnchor="middle"
-      fontSize={12}
-      fontWeight={600}
-      fontFamily="Inter, system-ui, sans-serif"
-    >
-      {value}
-    </text>
-  );
+interface PriorityChartProps {
+  distribution?: PriorityData | null;
+  byPriority?: Record<string, number> | null;
+  title?: string;
+  height?: number;
 }
 
 export default function PriorityChart({
   distribution,
+  byPriority,
+  title,
   height = 240,
-}: {
-  distribution: PriorityData | null | undefined;
-  height?: number;
-}) {
-  const high = toNumber(distribution?.high);
-  const medium = toNumber(distribution?.medium);
-  const low = toNumber(distribution?.low);
-  const total = high + medium + low;
+}: PriorityChartProps) {
+  const normalized: PriorityData = distribution ?? {
+    critical: byPriority?.Critical ?? byPriority?.critical ?? 0,
+    high: byPriority?.High ?? byPriority?.high ?? 0,
+    medium: byPriority?.Medium ?? byPriority?.medium ?? 0,
+    low: byPriority?.Low ?? byPriority?.low ?? 0,
+  };
 
-  const data = PRIORITY_META.map((p) => ({
+  const rawData = PRIORITY_META.map((p) => ({
     ...p,
-    value: toNumber(distribution?.[p.key as keyof PriorityData]),
-    total,
-  })).filter((d) => d.value > 0);
+    value: toNumber(normalized[p.key]),
+  }));
+  const total = rawData.reduce((acc, d) => acc + d.value, 0);
+  const data = rawData.map((d) => ({ ...d, total }));
 
-  if (data.length === 0) {
-    return (
-      <div className="flex items-center justify-center text-sm text-slate-500" style={{ height }}>
-        No priority data
-      </div>
-    );
-  }
-
-  return (
-    <div style={{ height }}>
+  const chartContent = total === 0 ? (
+    <div
+      style={{ height }}
+      className="flex flex-col items-center justify-center text-sm text-slate-400"
+    >
+      No priority data available
+    </div>
+  ) : (
+    <div style={{ width: '100%', height }}>
       <ResponsiveContainer width="100%" height="100%">
-        <BarChart
-          data={data}
-          margin={{ top: 24, right: 8, left: -12, bottom: 0 }}
-          barCategoryGap="25%"
-        >
+        <BarChart data={data} margin={{ top: 20, right: 12, left: -12, bottom: 4 }}>
           <defs>
+            <linearGradient id="gradCritical" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#DC2626" />
+              <stop offset="100%" stopColor="#991B1B" />
+            </linearGradient>
             <linearGradient id="gradHigh" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#FB7185" stopOpacity={0.95} />
-              <stop offset="100%" stopColor="#BE123C" stopOpacity={0.85} />
+              <stop offset="0%" stopColor="#FB7185" />
+              <stop offset="100%" stopColor="#E11D48" />
             </linearGradient>
             <linearGradient id="gradMedium" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#FBBF24" stopOpacity={0.95} />
-              <stop offset="100%" stopColor="#D97706" stopOpacity={0.85} />
+              <stop offset="0%" stopColor="#FBBF24" />
+              <stop offset="100%" stopColor="#D97706" />
             </linearGradient>
             <linearGradient id="gradLow" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#6EE7B7" stopOpacity={0.95} />
-              <stop offset="100%" stopColor="#059669" stopOpacity={0.85} />
+              <stop offset="0%" stopColor="#34D399" />
+              <stop offset="100%" stopColor="#059669" />
             </linearGradient>
           </defs>
           <XAxis
             dataKey="label"
             axisLine={false}
             tickLine={false}
-            tick={{ fill: '#94a3b8', fontSize: 11, fontWeight: 500 }}
-            dy={8}
+            tick={{ fill: '#64748B', fontSize: 12, fontWeight: 500 }}
           />
           <YAxis
+            allowDecimals={false}
             axisLine={false}
             tickLine={false}
-            tick={{ fill: '#64748b', fontSize: 11 }}
-            allowDecimals={false}
+            tick={{ fill: '#94A3B8', fontSize: 11 }}
           />
-          <Tooltip content={<ChartTooltip />} cursor={{ fill: 'rgba(255,255,255,0.03)' }} />
-          <Bar dataKey="value" radius={[6, 6, 0, 0]} maxBarSize={56}>
+          <Tooltip content={<ChartTooltip />} cursor={{ fill: 'rgba(148, 163, 184, 0.08)' }} />
+          <Bar dataKey="value" radius={[8, 8, 4, 4]} maxBarSize={48}>
+            <LabelList
+              dataKey="value"
+              position="top"
+              fill="#334155"
+              fontSize={12}
+              fontWeight={600}
+            />
             {data.map((entry) => (
-              <Cell
-                key={entry.key}
-                fill={`url(#grad${entry.key.charAt(0).toUpperCase() + entry.key.slice(1)})`}
-              />
+              <Cell key={entry.key} fill={entry.gradient} />
             ))}
-            <LabelList content={<BarLabel />} />
           </Bar>
         </BarChart>
       </ResponsiveContainer>
     </div>
   );
+
+  if (title) {
+    return (
+      <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-sm">
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-sm font-bold text-slate-800">{title}</h3>
+          <span className="text-xs font-medium text-slate-500 tabular-nums">{total} total</span>
+        </div>
+        {chartContent}
+      </div>
+    );
+  }
+
+  return chartContent;
 }

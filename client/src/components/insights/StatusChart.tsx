@@ -29,167 +29,138 @@ const STATUS_META: Record<StatusKey, { label: string; color: string; gradient: s
 };
 
 function toNumber(value: unknown): number {
-  if (typeof value !== 'number') return 0;
-  if (!Number.isFinite(value)) return 0;
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
   return value;
 }
 
-function ChartTooltip({ active, payload }: { active?: boolean; payload?: any[] }) {
+function ChartTooltip({ active, payload }: { active?: boolean; payload?: Array<{ name?: string; value?: number; payload?: { total?: number } }> }) {
   if (!active || !payload?.length) return null;
   const item = payload[0];
   const name = String(item?.name ?? '');
   const value = toNumber(item?.value);
   const total = toNumber(item?.payload?.total);
   const pct = total > 0 ? Math.round((value / total) * 100) : 0;
+
   return (
-    <div className="rounded-xl border border-gray-200 bg-white/90 backdrop-blur px-4 py-3 shadow-xl">
-      <div className="text-xs text-slate-500 mb-1">{name}</div>
-      <div className="flex items-baseline gap-2">
-        <span className="text-xl font-bold text-slate-800 tabular-nums">{value}</span>
-        <span className="text-xs text-slate-500">tasks</span>
-        <span className="text-xs text-slate-500 ml-1">({pct}%)</span>
+    <div className="rounded-xl border border-gray-200 bg-white/95 backdrop-blur px-4 py-2.5 shadow-lg">
+      <div className="text-xs font-medium text-slate-500 mb-0.5">{name}</div>
+      <div className="flex items-baseline gap-1.5">
+        <span className="text-lg font-bold text-slate-800 tabular-nums">{value}</span>
+        <span className="text-xs text-slate-500">tasks ({pct}%)</span>
       </div>
     </div>
   );
 }
 
-function BarLabel(props: any) {
-  const { x, y, width, value } = props;
-  if (!value || value === 0) return null;
-  return (
-    <text
-      x={x + width / 2}
-      y={y - 8}
-      fill="#94a3b8"
-      textAnchor="middle"
-      fontSize={12}
-      fontWeight={600}
-      fontFamily="Inter, system-ui, sans-serif"
-    >
-      {value}
-    </text>
-  );
+interface StatusChartProps {
+  distribution?: StatusDistributionInput | null;
+  byStatus?: Record<string, number> | null;
+  title?: string;
+  height?: number;
 }
 
 export default function StatusChart({
   distribution,
+  byStatus,
+  title,
   height = 240,
-}: {
-  distribution: StatusDistributionInput | null | undefined;
-  height?: number;
-}) {
-  const pending = toNumber(distribution?.pending);
-  const inProgress = toNumber(distribution?.in_progress);
-  const inReview = toNumber(distribution?.in_review);
-  const completed = toNumber(distribution?.completed);
-  const overdue = toNumber(distribution?.overdue);
-  const total =
-    toNumber(distribution?.all) || pending + inProgress + inReview + completed + overdue;
+}: StatusChartProps) {
+  const normalized: StatusDistributionInput = distribution ?? {
+    pending: byStatus?.Pending ?? byStatus?.pending ?? 0,
+    in_progress: byStatus?.['In Progress'] ?? byStatus?.in_progress ?? 0,
+    in_review: byStatus?.['In Review'] ?? byStatus?.in_review ?? 0,
+    completed: byStatus?.Completed ?? byStatus?.completed ?? 0,
+    overdue: byStatus?.Overdue ?? byStatus?.overdue ?? 0,
+  };
 
-  const data = [
-    {
-      key: 'pending' as const,
-      name: STATUS_META.pending.label,
-      value: pending,
-      color: STATUS_META.pending.color,
-      total,
-    },
-    {
-      key: 'in_progress' as const,
-      name: STATUS_META.in_progress.label,
-      value: inProgress,
-      color: STATUS_META.in_progress.color,
-      total,
-    },
-    {
-      key: 'in_review' as const,
-      name: STATUS_META.in_review.label,
-      value: inReview,
-      color: STATUS_META.in_review.color,
-      total,
-    },
-    {
-      key: 'completed' as const,
-      name: STATUS_META.completed.label,
-      value: completed,
-      color: STATUS_META.completed.color,
-      total,
-    },
-    {
-      key: 'overdue' as const,
-      name: STATUS_META.overdue.label,
-      value: overdue,
-      color: STATUS_META.overdue.color,
-      total,
-    },
-  ].filter((d) => d.value > 0);
+  const keys: StatusKey[] = ['pending', 'in_progress', 'in_review', 'completed'];
+  if (toNumber(normalized.overdue) > 0) keys.push('overdue');
 
-  if (data.length === 0) {
-    return (
-      <div className="flex items-center justify-center text-sm text-slate-500" style={{ height }}>
-        No distribution data
-      </div>
-    );
-  }
+  const rawData = keys.map((key) => ({
+    key,
+    name: STATUS_META[key].label,
+    value: toNumber(normalized[key]),
+    color: STATUS_META[key].color,
+    gradient: STATUS_META[key].gradient,
+  }));
 
-  return (
-    <div style={{ height }}>
+  const total = rawData.reduce((acc, d) => acc + d.value, 0);
+  const data = rawData.map((d) => ({ ...d, total }));
+
+  const chartContent = total === 0 ? (
+    <div
+      style={{ height }}
+      className="flex flex-col items-center justify-center text-sm text-slate-400"
+    >
+      No task status data available
+    </div>
+  ) : (
+    <div style={{ width: '100%', height }}>
       <ResponsiveContainer width="100%" height="100%">
-        <BarChart
-          data={data}
-          margin={{ top: 24, right: 8, left: -12, bottom: 0 }}
-          barCategoryGap="20%"
-        >
+        <BarChart data={data} margin={{ top: 20, right: 12, left: -12, bottom: 4 }}>
           <defs>
             <linearGradient id="gradPending" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#FBBF24" stopOpacity={0.95} />
-              <stop offset="100%" stopColor="#D97706" stopOpacity={0.85} />
+              <stop offset="0%" stopColor="#FBBF24" />
+              <stop offset="100%" stopColor="#D97706" />
             </linearGradient>
             <linearGradient id="gradInProgress" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#7DD3FC" stopOpacity={0.95} />
-              <stop offset="100%" stopColor="#0284C7" stopOpacity={0.85} />
+              <stop offset="0%" stopColor="#38BDF8" />
+              <stop offset="100%" stopColor="#0284C7" />
             </linearGradient>
             <linearGradient id="gradInReview" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#C4B5FD" stopOpacity={0.95} />
-              <stop offset="100%" stopColor="#7C3AED" stopOpacity={0.85} />
+              <stop offset="0%" stopColor="#A78BFA" />
+              <stop offset="100%" stopColor="#7C3AED" />
             </linearGradient>
             <linearGradient id="gradCompleted" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#6EE7B7" stopOpacity={0.95} />
-              <stop offset="100%" stopColor="#059669" stopOpacity={0.85} />
+              <stop offset="0%" stopColor="#34D399" />
+              <stop offset="100%" stopColor="#059669" />
             </linearGradient>
             <linearGradient id="gradOverdue" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#FDA4AF" stopOpacity={0.95} />
-              <stop offset="100%" stopColor="#E11D48" stopOpacity={0.85} />
+              <stop offset="0%" stopColor="#FB7185" />
+              <stop offset="100%" stopColor="#E11D48" />
             </linearGradient>
           </defs>
           <XAxis
             dataKey="name"
             axisLine={false}
             tickLine={false}
-            tick={{ fill: '#94a3b8', fontSize: 11, fontWeight: 500 }}
-            dy={8}
+            tick={{ fill: '#64748B', fontSize: 12, fontWeight: 500 }}
           />
           <YAxis
+            allowDecimals={false}
             axisLine={false}
             tickLine={false}
-            tick={{ fill: '#64748b', fontSize: 11 }}
-            allowDecimals={false}
+            tick={{ fill: '#94A3B8', fontSize: 11 }}
           />
-          <Tooltip content={<ChartTooltip />} cursor={{ fill: 'rgba(255,255,255,0.03)' }} />
-          <Bar dataKey="value" radius={[6, 6, 0, 0]} maxBarSize={56}>
+          <Tooltip content={<ChartTooltip />} cursor={{ fill: 'rgba(148, 163, 184, 0.08)' }} />
+          <Bar dataKey="value" radius={[8, 8, 4, 4]} maxBarSize={48}>
+            <LabelList
+              dataKey="value"
+              position="top"
+              fill="#334155"
+              fontSize={12}
+              fontWeight={600}
+            />
             {data.map((entry) => (
-              <Cell
-                key={entry.key}
-                fill={`url(#grad${entry.key
-                  .split('_')
-                  .map((s) => s.charAt(0).toUpperCase() + s.slice(1))
-                  .join('')})`}
-              />
+              <Cell key={entry.key} fill={entry.gradient} />
             ))}
-            <LabelList content={<BarLabel />} />
           </Bar>
         </BarChart>
       </ResponsiveContainer>
     </div>
   );
+
+  if (title) {
+    return (
+      <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-sm">
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-sm font-bold text-slate-800">{title}</h3>
+          <span className="text-xs font-medium text-slate-500 tabular-nums">{total} total</span>
+        </div>
+        {chartContent}
+      </div>
+    );
+  }
+
+  return chartContent;
 }

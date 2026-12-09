@@ -50,7 +50,6 @@ export default function OKRTreeVisualizer({
           </div>
           <div>
             <h3 className="text-sm font-bold text-slate-800">OKR Strategic Alignment Tree</h3>
-            <p className="text-xs text-slate-500">Visual mapping of objective down to key results, projects, and tasks</p>
           </div>
         </div>
         <button
@@ -113,7 +112,7 @@ export default function OKRTreeVisualizer({
 
         {/* Key Results List */}
         {expandedNodes[goal._id] && (
-          <div className="pl-6 space-y-3 border-l-2 border-primary/20 ml-4">
+          <div className="pl-3 sm:pl-6 space-y-3 border-l-2 border-primary/20 ml-2 sm:ml-4">
             {keyResults.length === 0 ? (
               <div className="text-xs text-slate-500 py-3 italic">
                 No key results defined for this goal yet.
@@ -126,7 +125,7 @@ export default function OKRTreeVisualizer({
                 return (
                   <div key={kr._id} className="space-y-2">
                     <div className="border border-gray-200 rounded-lg p-3 bg-white hover:border-slate-300 transition-all">
-                      <div className="flex items-center justify-between gap-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                         <div className="flex items-center gap-2.5 min-w-0">
                           <button
                             type="button"
@@ -139,21 +138,21 @@ export default function OKRTreeVisualizer({
                               <ChevronRight className="w-3.5 h-3.5" />
                             )}
                           </button>
-                          <CheckCircle2 className="w-4 h-4 text-violet-500 shrink-0" />
+                          <CheckCircle2 className="w-4 h-4 text-primary shrink-0" />
                           <div className="min-w-0">
                             <span className="text-xs font-semibold text-slate-700 block truncate">
                               {kr.title}
                             </span>
-                            <div className="flex items-center gap-2 text-[10px] text-slate-500 mt-0.5">
+                            <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500 mt-0.5">
                               {kr.metric && <span>Metric: {kr.metric}</span>}
-                              <span className={`px-1.5 py-0.2 font-medium rounded border ${getStatusBadge(kr.status)}`}>
+                              <span className={`px-1.5 py-0.5 font-medium rounded border ${getStatusBadge(kr.status)}`}>
                                 {kr.status || 'In Progress'}
                               </span>
                             </div>
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-3 shrink-0">
+                        <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0">
                           <div className="w-24">
                             <div className="flex justify-between items-center text-[10px] text-slate-500 mb-0.5">
                               <span>{kr.currentValue ?? 0} / {kr.targetValue ?? '—'}</span>
@@ -161,7 +160,7 @@ export default function OKRTreeVisualizer({
                             </div>
                             <div className="h-1.5 rounded-full bg-gray-100 overflow-hidden">
                               <div
-                                className="h-full bg-violet-500 rounded-full transition-all"
+                                className="h-full bg-primary rounded-full transition-all"
                                 style={{ width: `${krPct}%` }}
                               />
                             </div>
@@ -170,7 +169,7 @@ export default function OKRTreeVisualizer({
                             <button
                               type="button"
                               onClick={() => onCheckInKR(kr)}
-                              className="px-2 py-1 text-[10px] font-semibold rounded-md bg-violet-50 text-violet-600 hover:bg-violet-100 transition-colors"
+                              className="px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-primary-light text-primary hover:bg-primary/15 transition-colors"
                             >
                               Check in
                             </button>
@@ -181,7 +180,7 @@ export default function OKRTreeVisualizer({
 
                     {/* Linked Projects & Tasks under KR */}
                     {isKrExpanded && (
-                      <div className="pl-6 space-y-1.5 border-l-2 border-violet-200/60 ml-4">
+                      <div className="pl-3 sm:pl-6 space-y-1.5 border-l-2 border-primary/25 ml-2 sm:ml-4">
                         {(kr.linkedProjectIds || []).map((projId) => {
                           const proj = linkedProjects.find((p) => p._id === projId);
                           if (!proj) return null;
