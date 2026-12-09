@@ -1,11 +1,10 @@
-import { useEffect, useState, useContext, useCallback, type FormEvent, useMemo } from 'react';
+import { useEffect, useState, useContext, useCallback, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import PageShell from '../../components/common/PageShell';
-import StatCard from '../../components/common/StatCard';
 import AdvancedTable, { RowActions, type Column } from '../../components/common/AdvancedTable';
 import Modal from '../../components/common/Modal';
 import ConfirmModal from '../../components/common/ConfirmModal';
-import api from '../../utils/axios';
+import api, { getApiErrorMessage } from '../../utils/axios';
 import { apiPaths } from '../../utils/apiPaths';
 import { UserContext } from '../../context/UserContext';
 import { getPriorityColor } from '../../constants/taskStatus';
@@ -27,7 +26,7 @@ import {
 } from 'lucide-react';
 
 export default function TaskTemplates() {
-  const { hasPermission } = useContext(UserContext);
+  const { isAdmin } = useContext(UserContext);
   const navigate = useNavigate();
   const [templates, setTemplates] = useState<TaskTemplate[]>([]);
   const [loading, setLoading] = useState(true);
@@ -56,8 +55,8 @@ export default function TaskTemplates() {
       setError('');
       const res = await api.get(apiPaths.TASK_TEMPLATES.LIST);
       setTemplates(res.data.data || []);
-    } catch (e: any) {
-      setError(e.response?.data?.message || 'Failed to load task templates');
+    } catch (e: unknown) {
+      setError(getApiErrorMessage(e, 'Failed to load task templates'));
     } finally {
       setLoading(false);
     }
@@ -138,8 +137,8 @@ export default function TaskTemplates() {
       }
       closeModal();
       await loadTemplates();
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to save template');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to save template'));
     } finally {
       setSaving(false);
     }
@@ -165,82 +164,41 @@ export default function TaskTemplates() {
     try {
       await api.delete(apiPaths.TASK_TEMPLATES.DELETE.replace(':id', deleteModal.templateId));
       await loadTemplates();
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to delete template');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to delete template'));
     } finally {
       setDeleteModal({ isOpen: false, templateId: '', loading: false });
     }
   };
 
-  const useTemplate = (t: TaskTemplate) => {
+  const handleApplyTemplate = (t: TaskTemplate) => {
     // Navigate to tasks with prefilled state or query parameter
     navigate('/tasks', { state: { prefillTemplate: t } });
   };
 
-  const stats = useMemo(() => {
-    const total = templates.length;
-    const highPriority = templates.filter((t) => t.priority === 'High' || t.priority === 'Critical').length;
-    const totalSubtasks = templates.reduce((sum, t) => sum + (t.checklist?.length || 0), 0);
-    return { total, highPriority, totalSubtasks };
-  }, [templates]);
-
   return (
     <PageShell
       title="Task Templates"
-      subtitle="Standardized blueprints to accelerate workflow execution"
       actions={
-        <div className="flex flex-col gap-1 p-1">
-          <button
-            type="button"
-            onClick={loadTemplates}
-            className="w-full text-left px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 rounded-lg transition-colors"
-          >
-            <RefreshCw className={`w-4 h-4 text-slate-500 ${loading ? 'animate-spin' : ''}`} />
-            Refresh Templates
+        <>
+          <button type="button" onClick={loadTemplates} className="btn-secondary text-xs">
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
           </button>
-          {hasPermission('template:manage') && (
-            <button
-              type="button"
-              onClick={openCreateModal}
-              className="w-full text-left px-3.5 py-2 text-xs font-semibold text-primary hover:bg-primary/10 flex items-center gap-2 rounded-lg transition-colors"
-            >
-              <Plus className="w-4 h-4 text-primary" />
+          {isAdmin && (
+            <button type="button" onClick={openCreateModal} className="btn-primary text-xs">
+              <Plus className="w-3.5 h-3.5" />
               Create Template
             </button>
           )}
-        </div>
+        </>
       }
     >
       <div className="space-y-5">
         {error && <div className="alert-error mb-4">{error}</div>}
 
-        {/* Top Overview KPI Banner */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-          <StatCard
-            title="Total Blueprints"
-            value={stats.total}
-            icon={FileText}
-            colorTheme="slate"
-            subtext="Ready for deployment"
-          />
-          <StatCard
-            title="High Priority Blueprints"
-            value={stats.highPriority}
-            icon={Sparkles}
-            colorTheme="amber"
-            subtext="Critical workflows"
-          />
-          <StatCard
-            title="Preset Subtasks"
-            value={stats.totalSubtasks}
-            icon={ListChecks}
-            colorTheme="emerald"
-            subtext="Pre-configured checklist items"
-          />
-        </div>
-
         {/* View Switcher Header */}
-        <div className="flex items-center justify-between bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
           <div className="text-xs font-bold text-slate-700 uppercase tracking-wide">
             Template Library ({templates.length})
           </div>
@@ -281,10 +239,7 @@ export default function TaskTemplates() {
           <div className="card text-center py-16">
             <FileText className="w-12 h-12 text-slate-400 mx-auto mb-3" />
             <h3 className="text-base font-bold text-slate-700">No task templates yet</h3>
-            <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-              Create reusable task templates to standardize onboarding, code reviews, feature sprints, or recurring ops.
-            </p>
-            {hasPermission('template:manage') && (
+            {isAdmin && (
               <button
                 type="button"
                 onClick={openCreateModal}
@@ -339,13 +294,13 @@ export default function TaskTemplates() {
                   <div className="flex items-center gap-2 pt-1">
                     <button
                       type="button"
-                      onClick={() => useTemplate(t)}
+                      onClick={() => handleApplyTemplate(t)}
                       className="flex-1 btn-primary text-xs flex items-center justify-center gap-1 py-1.5"
                     >
                       <Play className="w-3.5 h-3.5 fill-current" />
                       Use Blueprint
                     </button>
-                    {hasPermission('template:manage') && (
+                    {isAdmin && (
                       <>
                         <button
                           type="button"
@@ -418,12 +373,12 @@ export default function TaskTemplates() {
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => useTemplate(t)}
+                      onClick={() => handleApplyTemplate(t)}
                       className="px-2 py-1 bg-primary text-white text-xs font-semibold rounded hover:bg-primary-hover transition-colors"
                     >
                       Use
                     </button>
-                    {hasPermission('template:manage') && (
+                    {isAdmin && (
                       <RowActions
                         items={[
                           { label: 'Edit', onClick: () => openEditModal(t) },
@@ -445,7 +400,6 @@ export default function TaskTemplates() {
         isOpen={showModal}
         onClose={closeModal}
         title={editingTemplate ? 'Edit Task Blueprint' : 'Create Task Blueprint'}
-        subtitle="Define a reusable task template with pre-set priority and checklist subtasks"
         maxWidth="max-w-xl"
         footer={
           <>
@@ -456,7 +410,7 @@ export default function TaskTemplates() {
               type="submit"
               form="template-form"
               className="btn-primary min-w-[130px]"
-              disabled={saving || !hasPermission('template:manage')}
+              disabled={saving || !isAdmin}
             >
               {saving ? 'Saving...' : editingTemplate ? 'Update Blueprint' : 'Create Blueprint'}
             </button>
@@ -522,7 +476,7 @@ export default function TaskTemplates() {
               </span>
             </div>
 
-            <div className="flex gap-2">
+            <div className="flex flex-col sm:flex-row gap-2">
               <input
                 type="text"
                 className="input-field flex-1 text-xs"
@@ -539,7 +493,7 @@ export default function TaskTemplates() {
               <button
                 type="button"
                 onClick={addChecklistItem}
-                className="btn-secondary text-xs px-3 py-1.5"
+                className="btn-secondary text-xs px-3 py-1.5 justify-center shrink-0"
               >
                 Add Step
               </button>

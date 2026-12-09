@@ -1,5 +1,5 @@
 import { useState, useEffect, useContext, useMemo, useCallback } from 'react';
-import { useNavigate, useSearchParams, Link } from 'react-router-dom';
+import { useNavigate, useSearchParams, useLocation, Link } from 'react-router-dom';
 import {
   DndContext,
   DragOverlay,
@@ -9,104 +9,145 @@ import {
   type DragStartEvent,
   type DragEndEvent,
 } from '@dnd-kit/core';
-import { LayoutGrid, List, ClipboardList, GanttChart, Timer, RefreshCw, Plus, Pencil, CornerDownRight, CheckCircle2, Clock, AlertTriangle, Layers } from 'lucide-react';
+import {
+  ClipboardList,
+  GanttChart,
+  Timer,
+  RefreshCw,
+  Plus,
+  Pencil,
+  CheckCircle2,
+  Clock,
+  AlertTriangle,
+  Layers,
+  FolderKanban,
+  ChevronDown,
+} from 'lucide-react';
 import { UserContext } from '../../context/UserContext';
 import { useSocket } from '../../context/SocketContext';
-import api from '../../utils/axios';
+import api, { getApiErrorMessage } from '../../utils/axios';
 import { apiPaths } from '../../utils/apiPaths';
 import PageShell from '../../components/common/PageShell';
-import StatCard from '../../components/common/StatCard';
-import ConfirmModal from '../../components/common/ConfirmModal';
 import FilterToolbar from '../../components/common/FilterToolbar';
-import AdvancedTable, { RowActions, type Column, type ActionItem } from '../../components/common/AdvancedTable';
 import TaskBoard from '../../components/tasks/TaskBoard';
 import TaskCard from '../../components/tasks/TaskCard';
 import CreateTask from './CreateTask';
 import { EditProjectModal } from '../projects/EditProject';
-import { getStatusColor, getPriorityColor } from '../../constants/taskStatus';
-import { isOverdue, getDaysUntilDue } from '../../utils/dateUtils';
-import type { Task, User, TaskStatus, Project } from '../../types';
+import type { Task, User, TaskStatus, Project, TaskTemplate } from '../../types';
 
 interface TaskWithAssignee extends Task {
   assignedTo: User & { profileImageUrl?: string };
 }
 
-interface StatusSummary {
-  all: number;
-  pending: number;
-  inProgress: number;
-  inReview: number;
-  completed: number;
-}
-
 const STATUS_OPTIONS = [
-  {
-    value: '',
-    label: 'All',
-    color: 'bg-slate-500/15 text-slate-500 border-slate-500/30',
-    dot: 'bg-slate-500',
-  },
-  {
-    value: 'Pending',
-    label: 'Pending',
-    color: 'bg-yellow-500/15 text-yellow-400 border-yellow-500/30',
-    dot: 'bg-yellow-500',
-  },
-  {
-    value: 'In Progress',
-    label: 'In Progress',
-    color: 'bg-blue-500/15 text-blue-400 border-blue-500/30',
-    dot: 'bg-blue-500',
-  },
-  {
-    value: 'In Review',
-    label: 'In Review',
-    color: 'bg-purple-500/15 text-purple-400 border-purple-500/30',
-    dot: 'bg-purple-500',
-  },
-  {
-    value: 'Completed',
-    label: 'Completed',
-    color: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
-    dot: 'bg-emerald-500',
-  },
+  { value: '', label: 'All Statuses' },
+  { value: 'Pending', label: 'Pending' },
+  { value: 'In Progress', label: 'In Progress' },
+  { value: 'In Review', label: 'In Review' },
+  { value: 'Completed', label: 'Completed' },
 ];
 
 function ManageTasks() {
-  const { user, canAccessAdminSuite, hasPermission } = useContext(UserContext);
+  const { user, isAdmin } = useContext(UserContext);
   const { socket } = useSocket();
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const urlProjectId = searchParams.get('projectId') || '';
+
   const [tasks, setTasks] = useState<TaskWithAssignee[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [members, setMembers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  // Filters & sorting
   const [statusFilter, setStatusFilter] = useState('');
+  const [priorityFilter, setPriorityFilter] = useState('');
+  const [assigneeFilter, setAssigneeFilter] = useState('');
+  const [overdueOnly, setOverdueOnly] = useState(false);
   const [projectFilter, setProjectFilter] = useState(urlProjectId);
   const [searchTerm, setSearchTerm] = useState('');
-  const [viewMode, setViewMode] = useState<'board' | 'list'>('board');
   const [sortBy, setSortBy] = useState<'dueDate' | 'priority' | 'status' | 'assignee'>('dueDate');
+
+  // Project-nested Kanban UI state
+  const [groupByProject, setGroupByProject] = useState(!urlProjectId);
+  const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>({});
   const [showCreateTask, setShowCreateTask] = useState(false);
+  const [createTaskProjectId, setCreateTaskProjectId] = useState(urlProjectId);
+  const [prefillTemplate, setPrefillTemplate] = useState<TaskTemplate | null>(null);
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
-  const [statusSummary, setStatusSummary] = useState<StatusSummary>({
-    all: 0,
-    pending: 0,
-    inProgress: 0,
-    inReview: 0,
-    completed: 0,
-  });
 
   const isProjectScoped = !!urlProjectId;
   const scopedProject = useMemo(
     () => projects.find((p) => p._id === urlProjectId),
-    [projects, urlProjectId]
+    [projects, urlProjectId],
   );
+
+  useEffect(() => {
+    setProjectFilter(urlProjectId);
+    setGroupByProject(!urlProjectId);
+    setCreateTaskProjectId(urlProjectId);
+  }, [urlProjectId]);
+
+  useEffect(() => {
+    if (!isAdmin) {
+      setAssigneeFilter('');
+      setMembers([]);
+    }
+  }, [isAdmin]);
+
+  useEffect(() => {
+    const state = location.state as { prefillTemplate?: TaskTemplate } | null;
+    if (state?.prefillTemplate) {
+      setPrefillTemplate(state.prefillTemplate);
+      setCreateTaskProjectId(urlProjectId);
+      setShowCreateTask(true);
+      navigate(`${location.pathname}${location.search}`, { replace: true, state: {} });
+    } else if (searchParams.get('new') === '1' && isAdmin) {
+      setCreateTaskProjectId(urlProjectId);
+      setShowCreateTask(true);
+    }
+  }, [location.state, location.pathname, location.search, searchParams, navigate, urlProjectId, isAdmin]);
+
+  const fetchTasks = useCallback(async () => {
+    try {
+      setLoading(true);
+      const params: Record<string, string> = {};
+      params.topLevel = 'true';
+      if (statusFilter) params.status = statusFilter;
+      if (priorityFilter) params.priority = priorityFilter;
+      if (isAdmin && assigneeFilter) params.assignedTo = assigneeFilter;
+      if (overdueOnly) params.overdue = 'true';
+      if (projectFilter) params.projectId = projectFilter;
+      const response = await api.get(apiPaths.TASKS.GET_ALL_TASKS, { params });
+      setTasks(response.data.data.tasks);
+    } catch {
+      setError('Failed to load tasks');
+    } finally {
+      setLoading(false);
+    }
+  }, [statusFilter, priorityFilter, assigneeFilter, overdueOnly, projectFilter, isAdmin]);
+
+  const fetchProjects = useCallback(async () => {
+    try {
+      const response = await api.get(apiPaths.PROJECTS.LIST);
+      setProjects(response.data?.data?.projects || []);
+    } catch (err) {
+      console.error('Error fetching projects:', err);
+    }
+  }, []);
 
   useEffect(() => {
     fetchTasks();
     fetchProjects();
-  }, [statusFilter, projectFilter]);
+    if (isAdmin) {
+      api
+        .get(apiPaths.USERS.GET_ALL_USERS)
+        .then((res) => setMembers(res.data?.users || res.data?.data?.users || []))
+        .catch(() => {});
+    }
+  }, [fetchTasks, fetchProjects, isAdmin]);
 
   // Live board updates from other users
   useEffect(() => {
@@ -121,8 +162,8 @@ function ManageTasks() {
         return;
       }
       const t = payload.task;
-      if (projectFilter && String((t as any).projectId) !== projectFilter) {
-        // still refresh summaries
+      const taskProjId = typeof t.projectId === 'object' ? t.projectId?._id : t.projectId;
+      if (projectFilter && String(taskProjId || '') !== projectFilter) {
         fetchTasks();
         return;
       }
@@ -141,97 +182,31 @@ function ManageTasks() {
     return () => {
       socket.off('task_updated', onTaskUpdated);
     };
-  }, [socket, projectFilter]);
+  }, [socket, projectFilter, fetchTasks]);
 
-  const fetchTasks = async () => {
-    try {
-      setLoading(true);
-      const params: Record<string, string> = {};
-      params.topLevel = 'true';
-      if (statusFilter) params.status = statusFilter;
-      if (projectFilter) params.projectId = projectFilter;
-      const response = await api.get(apiPaths.TASKS.GET_ALL_TASKS, { params });
-      setTasks(response.data.data.tasks);
-      setStatusSummary(response.data.data.statusSummary);
-    } catch (err) {
-      setError('Failed to load tasks');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-
-
-  const fetchProjects = async () => {
-    try {
-      const response = await api.get(apiPaths.PROJECTS.LIST);
-      setProjects(response.data?.data?.projects || []);
-    } catch (err) {
-      console.error('Error fetching projects:', err);
-    }
-  };
-
-  const handleStatusUpdate = async (taskId: string, newStatus: string) => {
-    try {
-      await api.put(apiPaths.TASKS.UPDATE_TASK_STATUS.replace(':id', taskId), {
-        status: newStatus,
-      });
-      fetchTasks();
-    } catch (err) {
-      setError('Failed to update task status');
-    }
-  };
-
-  const handleAssigneeUpdate = async (taskId: string, userId: string) => {
-    try {
-      await api.put(apiPaths.TASKS.UPDATE_TASK_ASSIGNEE.replace(':id', taskId), {
-        assignedTo: userId,
-      });
-      fetchTasks();
-    } catch (err) {
-      setError('Failed to reassign task');
-    }
-  };
-
-  const [deleteConfirmModal, setDeleteConfirmModal] = useState<{
-    isOpen: boolean;
-    taskId: string;
-    loading: boolean;
-  }>({
-    isOpen: false,
-    taskId: '',
-    loading: false,
-  });
-
-  const handleDeleteTask = (taskId: string) => {
-    setDeleteConfirmModal({
-      isOpen: true,
-      taskId,
-      loading: false,
-    });
-  };
-
-  const confirmDeleteTask = async () => {
-    if (!deleteConfirmModal.taskId) return;
-    setDeleteConfirmModal((prev) => ({ ...prev, loading: true }));
-    try {
-      await api.delete(apiPaths.TASKS.DELETE_TASK.replace(':id', deleteConfirmModal.taskId));
-      fetchTasks();
-    } catch (err) {
-      setError('Failed to delete task');
-    } finally {
-      setDeleteConfirmModal({ isOpen: false, taskId: '', loading: false });
-    }
-  };
+  const handleStatusUpdate = useCallback(
+    async (taskId: string, newStatus: string) => {
+      try {
+        await api.put(apiPaths.TASKS.UPDATE_TASK_STATUS.replace(':id', taskId), {
+          status: newStatus,
+        });
+        fetchTasks();
+      } catch {
+        setError('Failed to update task status');
+      }
+    },
+    [fetchTasks],
+  );
 
   const filteredTasks = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
     const filtered = tasks.filter((task) => {
-      const matchesSearch =
-        !searchTerm ||
-        task.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        task.description?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        task.assignedTo?.name?.toLowerCase().includes(searchTerm.toLowerCase());
-      return matchesSearch;
+      if (!q) return true;
+      return (
+        task.title.toLowerCase().includes(q) ||
+        task.description?.toLowerCase().includes(q) ||
+        task.assignedTo?.name?.toLowerCase().includes(q)
+      );
     });
 
     return filtered.sort((a, b) => {
@@ -258,7 +233,50 @@ function ManageTasks() {
     });
   }, [tasks, searchTerm, sortBy]);
 
+  const projectGroups = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        key: string;
+        project: Project | null;
+        name: string;
+        status?: string;
+        tasks: TaskWithAssignee[];
+      }
+    >();
 
+    for (const p of projects) {
+      map.set(p._id, {
+        key: p._id,
+        project: p,
+        name: p.name,
+        status: p.status,
+        tasks: [],
+      });
+    }
+
+    for (const task of filteredTasks) {
+      const projObj =
+        task.projectId && typeof task.projectId === 'object' ? task.projectId : null;
+      const projId = projObj?._id || (typeof task.projectId === 'string' ? task.projectId : '');
+      const key = projId || '__unassigned__';
+
+      let bucket = map.get(key);
+      if (!bucket) {
+        bucket = {
+          key,
+          project: null,
+          name: projObj?.name || (projId ? 'Project Tasks' : 'General / Unassigned Project Tasks'),
+          status: projObj?.status,
+          tasks: [],
+        };
+        map.set(key, bucket);
+      }
+      bucket.tasks.push(task);
+    }
+
+    return Array.from(map.values()).filter((g) => g.tasks.length > 0);
+  }, [projects, filteredTasks]);
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
   const [activeTask, setActiveTask] = useState<Task | null>(null);
@@ -268,7 +286,7 @@ function ManageTasks() {
       const task = filteredTasks.find((t) => t._id === event.active.id);
       setActiveTask(task || null);
     },
-    [filteredTasks]
+    [filteredTasks],
   );
 
   const handleDragEnd = useCallback(
@@ -279,17 +297,44 @@ function ManageTasks() {
 
       const taskId = String(active.id);
       const overId = String(over.id);
+      const [dropGroupKey, dropStatusRaw] = overId.includes('::')
+        ? overId.split('::')
+        : ['', overId];
 
-
-
-      const newStatus = overId as TaskStatus;
+      const newStatus = dropStatusRaw as TaskStatus;
       const task = filteredTasks.find((t) => t._id === taskId);
-      if (task && task.status !== newStatus) {
+      if (!task) return;
+
+      const currentProjId =
+        task.projectId && typeof task.projectId === 'object'
+          ? task.projectId._id
+          : task.projectId || '';
+
+      if (
+        dropGroupKey &&
+        dropGroupKey !== '__unassigned__' &&
+        dropGroupKey !== currentProjId &&
+        isAdmin
+      ) {
+        try {
+          await api.put(apiPaths.TASKS.UPDATE_TASK.replace(':id', taskId), {
+            projectId: dropGroupKey,
+            status: newStatus,
+          });
+          await Promise.all([fetchTasks(), fetchProjects()]);
+        } catch (err: unknown) {
+          setError(getApiErrorMessage(err, 'Failed to move task across projects'));
+        }
+        return;
+      }
+
+      if (task.status !== newStatus) {
         await handleStatusUpdate(taskId, newStatus);
       }
     },
-    [filteredTasks]
+    [filteredTasks, handleStatusUpdate, isAdmin, fetchTasks, fetchProjects],
   );
+
   if (!user) {
     return (
       <PageShell title="Access Denied" subtitle="You don't have permission to access this page." />
@@ -298,120 +343,50 @@ function ManageTasks() {
 
   return (
     <PageShell
-      title={isProjectScoped && scopedProject ? scopedProject.name : 'Manage Tasks'}
-      subtitle={
-        isProjectScoped ? 'Tasks for this project' : 'View and manage all tasks in the system'
-      }
+      title={isProjectScoped && scopedProject ? scopedProject.name : isAdmin ? 'Manage Tasks' : 'My Tasks'}
       actions={
-        <div className="flex flex-col gap-1 p-1">
+        <>
           <button
             type="button"
             onClick={() => {
               fetchTasks();
               fetchProjects();
             }}
-            className="w-full text-left px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 rounded-lg transition-colors"
+            className="btn-secondary text-xs"
           >
-            <RefreshCw className={`w-4 h-4 text-slate-500 ${loading ? 'animate-spin' : ''}`} />
-            Refresh Tasks
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
           </button>
 
-          {isProjectScoped && scopedProject && (
-            <>
-              <button
-                type="button"
-                onClick={() => setEditingProjectId(scopedProject._id)}
-                className="w-full text-left px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 rounded-lg transition-colors"
-              >
-                <Pencil className="w-4 h-4 text-slate-500" />
-                Edit Project
-              </button>
-
-              <Link
-                to={`/projects/${scopedProject._id}/gantt`}
-                className="w-full text-left px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 rounded-lg transition-colors"
-              >
-                <GanttChart className="w-4 h-4 text-primary" />
-                Gantt Timeline
-              </Link>
-
-              <Link
-                to={`/projects/${scopedProject._id}/sprints`}
-                className="w-full text-left px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 rounded-lg transition-colors"
-              >
-                <Timer className="w-4 h-4 text-purple-600" />
-                Agile Sprints
-              </Link>
-            </>
+          {isAdmin && isProjectScoped && scopedProject && (
+            <button
+              type="button"
+              onClick={() => setEditingProjectId(scopedProject._id)}
+              className="btn-secondary text-xs"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              Edit Project
+            </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => setShowCreateTask(true)}
-            className="w-full text-left px-3.5 py-2 text-xs font-semibold text-primary hover:bg-primary/10 flex items-center gap-2 rounded-lg transition-colors"
-          >
-            <Plus className="w-4 h-4 text-primary" />
-            Create Task
-          </button>
-        </div>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                setCreateTaskProjectId(urlProjectId);
+                setShowCreateTask(true);
+              }}
+              className="btn-primary text-xs"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Create Task
+            </button>
+          )}
+        </>
       }
     >
-      <div className="space-y-4 overflow-hidden">
+      <div className="space-y-4 sm:space-y-5">
         {error && <div className="alert-error">{error}</div>}
-
-        {/* Task Status Summary KPI Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-          <StatCard
-            title="Total Tasks"
-            value={statusSummary.all}
-            icon={Layers}
-            colorTheme="slate"
-            subtext={
-              isProjectScoped && scopedProject
-                ? `Project: ${scopedProject.name}`
-                : projectFilter
-                ? 'Filtered by project'
-                : 'All workspace tasks'
-            }
-          />
-          <StatCard
-            title="Pending"
-            value={statusSummary.pending}
-            icon={ClipboardList}
-            colorTheme="amber"
-            subtext="Awaiting work"
-          />
-          <StatCard
-            title="In Progress"
-            value={statusSummary.inProgress}
-            icon={Clock}
-            colorTheme="sky"
-            subtext="Active developments"
-          />
-          <StatCard
-            title="In Review"
-            value={statusSummary.inReview}
-            icon={AlertTriangle}
-            colorTheme="purple"
-            subtext="QA & approval"
-          />
-          <StatCard
-            title="Completed"
-            value={statusSummary.completed}
-            icon={CheckCircle2}
-            colorTheme="emerald"
-            progressBarValue={
-              statusSummary.all > 0
-                ? Math.round((statusSummary.completed / statusSummary.all) * 100)
-                : 0
-            }
-            subtext={`${
-              statusSummary.all > 0
-                ? Math.round((statusSummary.completed / statusSummary.all) * 100)
-                : 0
-            }% completion rate`}
-          />
-        </div>
 
         {/* Project Outcome Context Banner */}
         {isProjectScoped && scopedProject && (
@@ -424,29 +399,29 @@ function ManageTasks() {
                   </span>
                   <h2 className="text-base font-bold text-slate-800">{scopedProject.name}</h2>
                 </div>
-                <p className="text-xs text-slate-600">
-                  {scopedProject.description || 'Targeted outcomes and deliverable tasks for this project.'}
-                </p>
+                {scopedProject.description && (
+                  <p className="text-xs text-slate-600">{scopedProject.description}</p>
+                )}
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <Link
                   to={`/projects/${scopedProject._id}/gantt`}
-                  className="btn btn-secondary text-xs px-3 py-1.5 font-bold flex items-center gap-1.5 shadow-sm"
+                  className="btn-secondary text-xs shadow-sm"
                 >
                   <GanttChart className="w-3.5 h-3.5 text-primary" />
                   Gantt Timeline
                 </Link>
                 <Link
                   to={`/projects/${scopedProject._id}/sprints`}
-                  className="btn btn-secondary text-xs px-3 py-1.5 font-bold flex items-center gap-1.5 shadow-sm"
+                  className="btn-secondary text-xs shadow-sm"
                 >
                   <Timer className="w-3.5 h-3.5 text-purple-600" />
                   Agile Sprints
                 </Link>
                 <Link
                   to="/projects"
-                  className="text-xs text-slate-500 hover:text-slate-800 font-semibold px-2 py-1"
+                  className="text-xs text-slate-600 hover:text-primary font-semibold px-2 py-1"
                 >
                   All Projects →
                 </Link>
@@ -454,230 +429,266 @@ function ManageTasks() {
             </div>
           </div>
         )}
-        {/* Filters Row */}
-        <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
-          <div className="flex-1">
-            <FilterToolbar
-              searchValue={searchTerm}
-              onSearchChange={setSearchTerm}
-              searchPlaceholder="Search by title, description, or assignee..."
-              filters={[
-                {
-                  id: 'statusFilter',
-                  label: 'Status',
-                  value: statusFilter,
-                  onChange: setStatusFilter,
-                  options: STATUS_OPTIONS.map((s) => ({ value: s.value, label: s.label })),
-                },
-                ...(!isProjectScoped
-                  ? [
-                      {
-                        id: 'projectFilter',
-                        label: 'Project',
-                        value: projectFilter,
-                        onChange: setProjectFilter,
-                        options: [
-                          { value: '', label: 'All Projects' },
-                          ...projects.map((p) => ({ value: p._id, label: p.name })),
-                        ],
-                      },
-                    ]
-                  : []),
-              ]}
-            />
-          </div>
 
-          <div className="flex items-center gap-2">
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-              className="input-field text-xs py-1.5"
-            >
-              <option value="dueDate">Sort: Due Date</option>
-              <option value="priority">Sort: Priority</option>
-              <option value="status">Sort: Status</option>
-              <option value="assignee">Sort: Assignee</option>
-            </select>
+        {/* Reusable Responsive Filter & Search Toolbar */}
+        <FilterToolbar
+          searchValue={searchTerm}
+          onSearchChange={setSearchTerm}
+          searchPlaceholder={isAdmin ? 'Search by title, description, or assignee...' : 'Search my tasks...'}
+          filters={[
+            {
+              id: 'statusFilter',
+              label: 'Status',
+              value: statusFilter,
+              onChange: setStatusFilter,
+              options: STATUS_OPTIONS,
+            },
+            {
+              id: 'priorityFilter',
+              label: 'Priority',
+              value: priorityFilter,
+              onChange: setPriorityFilter,
+              options: [
+                { value: '', label: 'All Priorities' },
+                { value: 'Critical', label: 'Critical' },
+                { value: 'High', label: 'High' },
+                { value: 'Medium', label: 'Medium' },
+                { value: 'Low', label: 'Low' },
+              ],
+            },
+            ...(isAdmin && members.length > 1
+              ? [
+                  {
+                    id: 'assigneeFilter',
+                    label: 'Assignee',
+                    value: assigneeFilter,
+                    onChange: setAssigneeFilter,
+                    options: [
+                      { value: '', label: 'All Assignees' },
+                      { value: 'me', label: 'Assigned to Me' },
+                      ...members.map((m) => ({ value: m._id, label: m.name })),
+                    ],
+                  },
+                ]
+              : []),
+            ...(!isProjectScoped && projects.length > 0
+              ? [
+                  {
+                    id: 'projectFilter',
+                    label: 'Project',
+                    value: projectFilter,
+                    onChange: setProjectFilter,
+                    options: [
+                      { value: '', label: 'All Projects' },
+                      ...projects.map((p) => ({ value: p._id, label: p.name })),
+                    ],
+                  },
+                ]
+              : []),
+          ]}
+          toggles={[
+            {
+              id: 'overdueOnly',
+              label: 'Overdue Only',
+              active: overdueOnly,
+              activeTone: 'danger',
+              onToggle: () => setOverdueOnly((v) => !v),
+            },
+          ]}
+          sort={{
+            value: sortBy,
+            onChange: (val) => setSortBy(val as typeof sortBy),
+            options: [
+              { value: 'dueDate', label: 'Sort: Due Date' },
+              { value: 'priority', label: 'Sort: Priority' },
+              { value: 'status', label: 'Sort: Status' },
+              ...(isAdmin && members.length > 1
+                ? [{ value: 'assignee', label: 'Sort: Assignee' }]
+                : []),
+            ],
+          }}
+          resultLabel={`${filteredTasks.length} task${filteredTasks.length === 1 ? '' : 's'}`}
+          actions={
+            !isProjectScoped ? (
+              <button
+                type="button"
+                onClick={() => setGroupByProject((v) => !v)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-xl border transition-colors flex items-center gap-1.5 ${
+                  groupByProject
+                    ? 'bg-primary-light text-primary border-primary/25'
+                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+                title="Nest tasks inside their respective projects"
+              >
+                <FolderKanban className="w-3.5 h-3.5" />
+                Nest by Project
+              </button>
+            ) : null
+          }
+        />
 
-            <button
-              type="button"
-              onClick={() => setViewMode('board')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${viewMode === 'board' ? 'bg-primary text-white' : 'text-slate-500 hover:text-slate-700'}`}
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-              Board
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('list')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${viewMode === 'list' ? 'bg-primary text-white' : 'text-slate-500 hover:text-slate-700'}`}
-            >
-              <List className="w-3.5 h-3.5" />
-              List
-            </button>
-          </div>
-        </div>
-
-        {/* Content */}
+        {/* Kanban Content */}
         {loading ? (
           <div className="flex justify-center py-16">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div>
+            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary" />
           </div>
         ) : filteredTasks.length === 0 ? (
           <div className="card text-center py-12">
-            <ClipboardList className="w-12 h-12 text-slate-600 mx-auto mb-3" />
-            <div className="text-slate-500 text-sm">
+            <ClipboardList className="w-12 h-12 text-slate-300 mx-auto mb-3" />
+            <div className="text-slate-600 text-sm font-medium">
               {tasks.length === 0
                 ? 'No tasks yet. Create your first task to get started.'
                 : 'No tasks match your filters.'}
             </div>
           </div>
-        ) : viewMode === 'board' ? (
+        ) : (
           <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
-            <div className="flex-1 min-w-0 overflow-x-hidden">
-              <TaskBoard
-                tasks={filteredTasks}
-                onTaskClick={(taskId) => navigate(`/tasks/${taskId}`)}
-              />
-            </div>
+            {groupByProject && !isProjectScoped ? (
+              <div className="space-y-5">
+                {projectGroups.map((group) => {
+                  const isCollapsed = Boolean(collapsedProjects[group.key]);
+                  const doneCount = group.tasks.filter((t) => t.status === 'Completed').length;
+                  const pct =
+                    group.tasks.length > 0 ? Math.round((doneCount / group.tasks.length) * 100) : 0;
+
+                  return (
+                    <div
+                      key={group.key}
+                      className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden"
+                    >
+                      <div className="px-4 py-3 bg-slate-50/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCollapsedProjects((prev) => ({
+                                ...prev,
+                                [group.key]: !prev[group.key],
+                              }))
+                            }
+                            className="p-1 rounded-lg hover:bg-slate-200/70 text-slate-600 transition-colors"
+                            title={isCollapsed ? 'Expand project tasks' : 'Collapse project tasks'}
+                          >
+                            <ChevronDown
+                              className={`w-4 h-4 transition-transform ${
+                                isCollapsed ? '-rotate-90' : ''
+                              }`}
+                            />
+                          </button>
+                          <FolderKanban className="w-4 h-4 text-primary shrink-0" />
+                          {group.project ? (
+                            <Link
+                              to={`/projects/${group.project._id}`}
+                              className="text-sm font-bold text-slate-800 hover:text-primary truncate"
+                            >
+                              {group.name}
+                            </Link>
+                          ) : (
+                            <span className="text-sm font-bold text-slate-700 truncate">
+                              {group.name}
+                            </span>
+                          )}
+                          {group.status && (
+                            <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-white border border-slate-200 text-slate-600">
+                              {group.status}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                          <div className="flex items-center gap-2 text-xs text-slate-600 font-semibold">
+                            <span className="tabular-nums">
+                              {doneCount}/{group.tasks.length} done ({pct}%)
+                            </span>
+                            <div className="w-20 h-1.5 rounded-full bg-slate-200 overflow-hidden">
+                              <div
+                                className="h-full bg-primary rounded-full"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </div>
+
+                          {group.project && (
+                            <>
+                              <Link
+                                to={`/projects/${group.project._id}/sprints`}
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-primary hover:bg-white border border-transparent hover:border-slate-200 transition-colors"
+                                title="Project Sprints"
+                              >
+                                <Timer className="w-3.5 h-3.5" />
+                              </Link>
+                              <Link
+                                to={`/projects/${group.project._id}/gantt`}
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-primary hover:bg-white border border-transparent hover:border-slate-200 transition-colors"
+                                title="Project Gantt"
+                              >
+                                <GanttChart className="w-3.5 h-3.5" />
+                              </Link>
+                            </>
+                          )}
+
+                          {isAdmin && group.project && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCreateTaskProjectId(group.project!._id);
+                                setShowCreateTask(true);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-primary-light text-primary hover:bg-primary/15 text-xs font-bold transition-colors"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              Add Task
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {!isCollapsed && (
+                        <div className="p-3.5">
+                          <TaskBoard
+                            tasks={group.tasks}
+                            droppablePrefix={group.key}
+                            onTaskClick={(taskId) => navigate(`/tasks/${taskId}`)}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="flex-1 min-w-0">
+                <TaskBoard
+                  tasks={filteredTasks}
+                  showProjectBadge={!isProjectScoped}
+                  onTaskClick={(taskId) => navigate(`/tasks/${taskId}`)}
+                />
+              </div>
+            )}
             <DragOverlay>
               {activeTask ? (
                 <div className="rotate-2 opacity-90">
-                  <TaskCard task={activeTask} />
+                  <TaskCard task={activeTask} showProjectBadge={!isProjectScoped} />
                 </div>
               ) : null}
             </DragOverlay>
           </DndContext>
-        ) : (
-          (() => {
-            const taskColumns: Column<TaskWithAssignee>[] = [
-              {
-                key: 'title',
-                header: 'Title',
-                sortable: true,
-                render: (task) => (
-                  <div className={`flex items-center gap-2 ${task.parentTaskId ? 'pl-4' : ''}`}>
-                    {task.parentTaskId && (
-                      <CornerDownRight className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-                    )}
-                    {task.parentTaskId && (
-                      <span className="px-1.5 py-0.2 rounded text-[9px] font-extrabold bg-indigo-50 text-indigo-700 border border-indigo-200 uppercase tracking-wider shrink-0">
-                        Subtask
-                      </span>
-                    )}
-                    <Link
-                      to={
-                        task.parentTaskId
-                          ? `/tasks/${
-                              typeof task.parentTaskId === 'object'
-                                ? (task.parentTaskId as any)._id
-                                : task.parentTaskId
-                            }?subtaskId=${task._id}`
-                          : `/tasks/${task._id}`
-                      }
-                      className="text-sm font-medium text-slate-700 hover:text-primary truncate transition-colors"
-                    >
-                      {task.title}
-                    </Link>
-                  </div>
-                ),
-              },
-              {
-                key: 'status',
-                header: 'Status',
-                sortable: true,
-                render: (task) => (
-                  <span className={`inline-flex px-1.5 py-0.5 text-[10px] font-semibold rounded ${getStatusColor(task.status)}`}>
-                    {task.status}
-                  </span>
-                ),
-              },
-              {
-                key: 'priority',
-                header: 'Priority',
-                sortable: true,
-                render: (task) => (
-                  <span className={`inline-flex px-1.5 py-0.5 text-[10px] font-semibold rounded ${getPriorityColor(task.priority)}`}>
-                    {task.priority}
-                  </span>
-                ),
-              },
-              {
-                key: 'dueDate',
-                header: 'Due Date',
-                sortable: true,
-                render: (task) => {
-                  const daysLeft = getDaysUntilDue(task.dueDate);
-                  const overdue = isOverdue(task.dueDate) && task.status !== 'Completed';
-                  return task.dueDate ? (
-                    <span className={`text-xs ${overdue ? 'text-rose-400 font-medium' : 'text-slate-500'}`}>
-                      {overdue ? `${Math.abs(daysLeft!)}d overdue` : daysLeft === 0 ? 'Today' : `${daysLeft}d left`}
-                    </span>
-                  ) : (
-                    <span className="text-xs text-slate-400">—</span>
-                  );
-                },
-              },
-              {
-                key: 'assignedTo',
-                header: 'Assignee',
-                sortable: true,
-                render: (task) => (
-                  <span className="text-sm text-slate-700">{task.assignedTo?.name || '—'}</span>
-                ),
-              },
-              {
-                key: 'progress',
-                header: 'Progress',
-                render: (task) => task.progress != null && task.progress > 0 ? (
-                  <div className="flex items-center gap-1.5">
-                    <div className="w-16 h-1.5 rounded-full bg-gray-200 overflow-hidden">
-                      <div className="h-full rounded-full bg-primary" style={{ width: `${task.progress}%` }} />
-                    </div>
-                    <span className="text-[10px] text-slate-500 tabular-nums">{task.progress}%</span>
-                  </div>
-                ) : null,
-              },
-              {
-                key: 'actions',
-                header: 'Actions',
-                className: 'w-[50px]',
-                render: (task) => {
-                  const items: ActionItem[] = [
-                    { label: 'View', onClick: () => navigate(`/tasks/${task._id}`) },
-                    { label: 'Edit', onClick: () => navigate(`/tasks/${task._id}/edit`) },
-                  ];
-                  if (hasPermission('task:delete')) {
-                    items.push({ label: 'Delete', onClick: () => handleDeleteTask(task._id), className: 'text-rose-500' });
-                  }
-                  return <RowActions items={items} />;
-                },
-              },
-            ];
-            return (
-              <AdvancedTable
-                data={filteredTasks}
-                columns={taskColumns}
-                emptyMessage={tasks.length === 0 ? 'No tasks yet. Create your first task to get started.' : 'No tasks match your filters.'}
-                emptyIcon={<ClipboardList className="w-12 h-12 text-slate-600 mx-auto mb-3" />}
-              />
-            );
-          })()
         )}
       </div>
+
       <CreateTask
         isOpen={showCreateTask}
-        onClose={() => setShowCreateTask(false)}
-        defaultProjectId={urlProjectId}
-        onCreated={fetchTasks}
-      />
-      <ConfirmModal
-        isOpen={deleteConfirmModal.isOpen}
-        onClose={() => setDeleteConfirmModal({ isOpen: false, taskId: '', loading: false })}
-        onConfirm={confirmDeleteTask}
-        title="Delete Task"
-        message="Are you sure you want to delete this task? This action cannot be undone."
-        loading={deleteConfirmModal.loading}
+        onClose={() => {
+          setShowCreateTask(false);
+          setPrefillTemplate(null);
+          setCreateTaskProjectId(urlProjectId);
+        }}
+        defaultProjectId={createTaskProjectId || urlProjectId}
+        prefillTemplate={prefillTemplate}
+        onCreated={() => {
+          void fetchTasks();
+          void fetchProjects();
+        }}
       />
       <EditProjectModal
         isOpen={!!editingProjectId}

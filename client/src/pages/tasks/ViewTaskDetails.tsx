@@ -1,7 +1,7 @@
 import { useState, useEffect, useContext, useCallback, type FormEvent } from 'react';
-import { useParams, useNavigate, Link, useLocation } from 'react-router-dom';
+import { useParams, useNavigate, Link } from 'react-router-dom';
 import { UserContext } from '../../context/UserContext';
-import api from '../../utils/axios';
+import api, { getApiErrorMessage } from '../../utils/axios';
 import { apiPaths } from '../../utils/apiPaths';
 import { getStatusColor, getPriorityColor, TASK_STATUS } from '../../constants/taskStatus';
 import { formatDate, getRelativeTime, isOverdue, getDaysUntilDue } from '../../utils/dateUtils';
@@ -14,7 +14,7 @@ import TaskActivityFeed from '../../components/tasks/TaskActivityFeed';
 import TaskAttachments from '../../components/tasks/TaskAttachments';
 import TaskTimeTracking from '../../components/tasks/TaskTimeTracking';
 import TaskSubtasks from '../../components/tasks/TaskSubtasks';
-import TaskDependencies from '../../components/tasks/TaskDependencies';
+import TaskDependencies, { type TaskDependencyItem } from '../../components/tasks/TaskDependencies';
 import SubtaskDetailModal from '../../components/tasks/SubtaskDetailModal';
 import MentionText from '../../components/common/MentionText';
 import { useSocket } from '../../context/SocketContext';
@@ -42,6 +42,10 @@ import {
   Bookmark,
   ChevronRight,
   ShieldAlert,
+  FolderKanban,
+  Zap,
+  Target,
+  UsersRound,
 } from 'lucide-react';
 import type { Task, TodoItem, User, TaskPriority, TaskStatus } from '../../types';
 
@@ -71,16 +75,15 @@ const STATUS_FLOW = [
 type ActiveTab = 'overview' | 'activity' | 'attachments' | 'comments' | 'dependencies';
 
 export default function ViewTaskDetails() {
-  const { user, hasPermission } = useContext(UserContext);
+  const { user, isAdmin } = useContext(UserContext);
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const location = useLocation();
-  const isAdminRoute = location.pathname.startsWith('/admin');
 
   const [task, setTask] = useState<Task | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [updating, setUpdating] = useState(false);
+  const [progressDraft, setProgressDraft] = useState<number | null>(null);
   const [toastMessage, setToastMessage] = useState('');
 
   // Tabs
@@ -98,7 +101,7 @@ export default function ViewTaskDetails() {
   const [newChecklistItem, setNewChecklistItem] = useState('');
 
   // Dependencies & Org Members
-  const [dependencies, setDependencies] = useState<any[]>([]);
+  const [dependencies, setDependencies] = useState<TaskDependencyItem[]>([]);
   const [tasksForDeps, setTasksForDeps] = useState<Task[]>([]);
   const [members, setMembers] = useState<User[]>([]);
 
@@ -122,14 +125,11 @@ export default function ViewTaskDetails() {
       const response = await api.get(apiPaths.TASKS.GET_TASK_BY_ID.replace(':id', id || ''));
       const fetchedTask: Task = response.data.data;
       if (fetchedTask.parentTaskId) {
-        const parentId =
-          typeof fetchedTask.parentTaskId === 'object'
-            ? (fetchedTask.parentTaskId as any)._id || (fetchedTask.parentTaskId as any).id || fetchedTask.parentTaskId
-            : fetchedTask.parentTaskId;
+        const parentRef = fetchedTask.parentTaskId as { _id?: string; id?: string } | string;
         const parentIdStr =
-          typeof parentId === 'object' && parentId !== null
-            ? (parentId as any)._id || String(parentId)
-            : String(parentId || '');
+          typeof parentRef === 'object' && parentRef !== null
+            ? String(parentRef._id || parentRef.id || '')
+            : String(parentRef || '');
         if (
           parentIdStr &&
           parentIdStr !== id &&
@@ -152,8 +152,8 @@ export default function ViewTaskDetails() {
       setTask(fetchedTask);
       setTitleValue(fetchedTask.title || '');
       setDescValue(fetchedTask.description || '');
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to load task details');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to load task details'));
     } finally {
       setLoading(false);
     }
@@ -180,25 +180,9 @@ export default function ViewTaskDetails() {
 
   const fetchMembers = useCallback(async () => {
     try {
-      let list: User[] = [];
-      const orgId = localStorage.getItem('activeOrgId');
-      if (orgId) {
-        try {
-          const res = await api.get(apiPaths.ORG_MEMBERSHIP.GET_MEMBERS.replace(':orgId', orgId));
-          const rawMembers = res.data?.data || res.data?.members || [];
-          list = rawMembers.map((m: any) =>
-            m.userId && typeof m.userId === 'object'
-              ? m.userId
-              : { _id: m.userId || m._id, name: m.name || m.email, email: m.email, profileImageUrl: m.profileImageUrl }
-          );
-        } catch (e) {
-          // Fallback to all users if org members call fails
-        }
-      }
-      if (!list || list.length === 0) {
-        const res = await api.get(apiPaths.USERS.GET_ALL_USERS);
-        list = res.data?.data?.users || res.data?.users || (Array.isArray(res.data) ? res.data : []);
-      }
+      const res = await api.get(apiPaths.USERS.GET_ALL_USERS);
+      const list =
+        res.data?.data?.users || res.data?.users || (Array.isArray(res.data) ? res.data : []);
       setMembers(list);
     } catch (err) {
       console.error('Error fetching members:', err);
@@ -209,13 +193,13 @@ export default function ViewTaskDetails() {
     fetchTaskDetails();
     fetchDependencies();
     fetchMembers();
-    if (hasPermission('task:update')) fetchTasksForDependencyPicker();
+    if (isAdmin) fetchTasksForDependencyPicker();
   }, [
     fetchTaskDetails,
     fetchDependencies,
     fetchTasksForDependencyPicker,
     fetchMembers,
-    hasPermission,
+    isAdmin,
   ]);
 
   // Socket Presence
@@ -237,8 +221,8 @@ export default function ViewTaskDetails() {
     api
       .get(apiPaths.NOTIFICATIONS.PRESENCE, { params: { taskId: id } })
       .then((r) => {
-        const list = (r.data.data || []).filter(
-          (v: any) => String(v.userId) !== String(user._id)
+        const list = ((r.data.data || []) as Array<{ userId: string; name?: string }>).filter(
+          (v) => String(v.userId) !== String(user._id)
         );
         setViewers(list);
       })
@@ -257,8 +241,8 @@ export default function ViewTaskDetails() {
       setSavingTemplate(true);
       await api.post(apiPaths.TASKS.SAVE_AS_TEMPLATE.replace(':id', id), {});
       showToast('Task saved as template');
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to save template');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to save template'));
     } finally {
       setSavingTemplate(false);
     }
@@ -274,8 +258,8 @@ export default function ViewTaskDetails() {
     try {
       await api.delete(apiPaths.TASKS.DELETE_TASK.replace(':id', id));
       navigate('/tasks');
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to delete task');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to delete task'));
     }
   };
 
@@ -288,8 +272,8 @@ export default function ViewTaskDetails() {
       await api.put(apiPaths.TASKS.UPDATE_TASK.replace(':id', id), updateData);
       await fetchTaskDetails();
       showToast('Updated successfully');
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to update task');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to update task'));
     } finally {
       setUpdating(false);
     }
@@ -304,8 +288,8 @@ export default function ViewTaskDetails() {
       });
       await fetchTaskDetails();
       showToast(`Status set to ${newStatus}`);
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to update status');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to update status'));
     } finally {
       setUpdating(false);
     }
@@ -371,8 +355,8 @@ export default function ViewTaskDetails() {
         todoCheckList,
       });
       await fetchTaskDetails();
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to update checklist');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to update checklist'));
     } finally {
       setUpdating(false);
     }
@@ -400,14 +384,22 @@ export default function ViewTaskDetails() {
 
   const daysUntilDue = task ? getDaysUntilDue(task.dueDate) : null;
   const currentStatusIdx = task ? STATUS_FLOW.findIndex((s) => s.value === task.status) : -1;
-  const canEdit = hasPermission('task:update');
+  const canEdit = true;
+  const canAssign = isAdmin;
+  const canDelete = isAdmin;
+  const canManageTemplate = isAdmin;
+  const canCreateSubtask = isAdmin;
+  const displayedProgress = progressDraft ?? (task?.progress || 0);
 
   if (!user) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-900 text-white">
-        <div className="text-center p-8 bg-slate-800 rounded-2xl shadow-xl border border-slate-700">
-          <h2 className="text-2xl font-bold mb-2">Please Log In</h2>
-          <p className="text-slate-400">You need to be logged in to view task details.</p>
+      <div className="min-h-screen flex items-center justify-center bg-app-bg px-4">
+        <div className="text-center p-6 sm:p-8 bg-white rounded-2xl shadow-card border border-gray-200 max-w-md w-full">
+          <h2 className="text-xl font-bold text-slate-800 mb-2">Please Log In</h2>
+          <p className="text-sm text-slate-500 mb-5">You need to be logged in to view task details.</p>
+          <Link to="/login" className="btn-primary text-xs">
+            Sign In
+          </Link>
         </div>
       </div>
     );
@@ -439,54 +431,46 @@ export default function ViewTaskDetails() {
   return (
     <PageShell
       title=""
-      subtitle=""
       actions={
-        <div className="flex flex-col gap-1 p-1">
-          <button
-            type="button"
-            onClick={handleCopyLink}
-            className="w-full text-left px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 rounded-lg transition-colors"
-          >
-            <Copy className="w-4 h-4 text-slate-500" /> Share Task Link
+        <>
+          <button type="button" onClick={handleCopyLink} className="btn-secondary text-xs">
+            <Copy className="w-3.5 h-3.5" /> Share Link
           </button>
 
-          {canEdit && (
-            <>
-              <button
-                type="button"
-                onClick={handleSaveAsTemplate}
-                disabled={savingTemplate}
-                className="w-full text-left px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 rounded-lg transition-colors disabled:opacity-50"
-              >
-                <Bookmark className="w-4 h-4 text-slate-500" /> Save as Template
-              </button>
-
-              <Link
-                to={`/tasks/${id}/edit`}
-                className="w-full text-left px-3.5 py-2 text-xs font-semibold text-primary hover:bg-primary/10 flex items-center gap-2 rounded-lg transition-colors"
-              >
-                <Edit2 className="w-4 h-4 text-primary" /> Edit Task
-              </Link>
-            </>
+          {canManageTemplate && (
+            <button
+              type="button"
+              onClick={handleSaveAsTemplate}
+              disabled={savingTemplate}
+              className="btn-secondary text-xs disabled:opacity-50"
+            >
+              <Bookmark className="w-3.5 h-3.5" /> Save Template
+            </button>
           )}
 
-          {hasPermission('task:delete') && (
+          {canEdit && (
+            <Link to={`/tasks/${id}/edit`} className="btn-primary text-xs">
+              <Edit2 className="w-3.5 h-3.5" /> Edit Task
+            </Link>
+          )}
+
+          {canDelete && (
             <button
               type="button"
               onClick={() => setShowDeleteModal(true)}
-              className="w-full text-left px-3.5 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2 rounded-lg transition-colors"
+              className="btn-danger text-xs"
             >
-              <Trash2 className="w-4 h-4 text-rose-500" /> Delete Task
+              <Trash2 className="w-3.5 h-3.5" /> Delete
             </button>
           )}
-        </div>
+        </>
       }
     >
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 bg-slate-900 text-white px-4 py-2.5 rounded-xl shadow-2xl border border-slate-700 text-xs font-semibold flex items-center gap-2 animate-bounce">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-          {toastMessage}
+        <div className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-50 bg-white text-slate-800 px-4 py-2.5 rounded-xl shadow-lg border border-gray-200 text-xs font-semibold flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+          <span>{toastMessage}</span>
         </div>
       )}
 
@@ -513,14 +497,52 @@ export default function ViewTaskDetails() {
         </div>
       )}
 
+      {/* PROJECT HIERARCHY BREADCRUMB */}
+      {(() => {
+        const proj =
+          task.projectId && typeof task.projectId === 'object' ? task.projectId : null;
+        const parentObj =
+          task.parentTaskId && typeof task.parentTaskId === 'object' ? task.parentTaskId : null;
+        if (!proj && !parentObj) return null;
+        return (
+          <nav className="mb-3 flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-500">
+            <Link to="/projects" className="hover:text-primary transition-colors">
+              Projects
+            </Link>
+            {proj?.name && (
+              <>
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                <Link
+                  to={`/projects/${proj._id}`}
+                  className="inline-flex items-center gap-1 text-primary hover:underline"
+                >
+                  <FolderKanban className="w-3.5 h-3.5" />
+                  {proj.name}
+                </Link>
+              </>
+            )}
+            {parentObj?.title && (
+              <>
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                <Link to={`/tasks/${parentObj._id}`} className="hover:text-primary truncate max-w-[200px]">
+                  {parentObj.title}
+                </Link>
+              </>
+            )}
+            <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+            <span className="text-slate-700 truncate max-w-[260px]">{task.title}</span>
+          </nav>
+        );
+      })()}
+
       {/* HEADER RIBBON & TITLE AREA */}
-      <div className="card space-y-4 bg-gradient-to-br from-white via-slate-50/40 to-indigo-50/20 border border-slate-200/80 shadow-sm mb-6">
+      <div className="card space-y-4 bg-gradient-to-br from-white via-slate-50/40 to-primary-light/25 border border-slate-200/80 shadow-sm mb-6">
         
         {/* Editable Title */}
         <div className="flex items-start justify-between gap-3">
           <div className="flex-1 min-w-0">
             {editingTitle ? (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
                 <input
                   type="text"
                   value={titleValue}
@@ -529,12 +551,12 @@ export default function ViewTaskDetails() {
                     if (e.key === 'Enter') handleSaveTitle();
                     if (e.key === 'Escape') setEditingTitle(false);
                   }}
-                  className="flex-1 text-xl sm:text-2xl font-bold text-slate-900 border-2 border-indigo-500 rounded-xl px-3 py-1 focus:outline-none bg-white shadow-sm"
+                  className="flex-1 min-w-[200px] text-lg sm:text-2xl font-bold text-slate-900 border-2 border-primary rounded-xl px-3 py-1.5 focus:outline-none bg-white shadow-sm"
                   autoFocus
                 />
                 <button
                   onClick={handleSaveTitle}
-                  className="p-2 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 transition-colors"
+                  className="p-2 rounded-xl bg-primary text-white hover:bg-primary-hover transition-colors"
                 >
                   <Check className="w-4 h-4" />
                 </button>
@@ -551,13 +573,13 @@ export default function ViewTaskDetails() {
             ) : (
               <h1
                 onClick={() => canEdit && setEditingTitle(true)}
-                className={`text-xl sm:text-2xl font-bold text-slate-900 flex items-center gap-2 group ${
-                  canEdit ? 'cursor-pointer hover:text-indigo-600 transition-colors' : ''
+                className={`text-lg sm:text-2xl font-bold text-slate-900 flex items-center gap-2 group break-words ${
+                  canEdit ? 'cursor-pointer hover:text-primary transition-colors' : ''
                 }`}
               >
                 <span>{task.title}</span>
                 {canEdit && (
-                  <Edit2 className="w-4 h-4 text-slate-400 opacity-0 group-hover:opacity-100 transition-opacity" />
+                  <Edit2 className="w-4 h-4 text-slate-400 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0" />
                 )}
               </h1>
             )}
@@ -657,7 +679,7 @@ export default function ViewTaskDetails() {
                   {canEdit && !editingDescription && (
                     <button
                       onClick={() => setEditingDescription(true)}
-                      className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 flex items-center gap-1"
+                      className="text-xs font-semibold text-primary hover:text-primary-hover flex items-center gap-1"
                     >
                       <Edit2 className="w-3.5 h-3.5" /> Edit Description
                     </button>
@@ -670,7 +692,7 @@ export default function ViewTaskDetails() {
                       value={descValue}
                       onChange={(e) => setDescValue(e.target.value)}
                       rows={5}
-                      className="w-full rounded-xl border-2 border-indigo-500 p-3 text-sm text-slate-800 focus:outline-none bg-white shadow-sm resize-none"
+                      className="w-full rounded-xl border-2 border-primary p-3 text-sm text-slate-800 focus:outline-none bg-white shadow-sm resize-none"
                     />
                     <div className="flex justify-end gap-2">
                       <button
@@ -716,13 +738,13 @@ export default function ViewTaskDetails() {
                   {(task.tags || []).map((t) => (
                     <span
                       key={t}
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-semibold border border-indigo-200/50 group"
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-primary-light text-primary-hover text-xs font-semibold border border-primary/20 group"
                     >
                       #{t}
                       {canEdit && (
                         <button
                           onClick={() => handleRemoveTag(t)}
-                          className="text-indigo-400 hover:text-rose-600 transition-colors"
+                          className="text-primary/70 hover:text-rose-600 transition-colors"
                         >
                           <X className="w-3 h-3" />
                         </button>
@@ -735,20 +757,95 @@ export default function ViewTaskDetails() {
                 </div>
 
                 {canEdit && (
-                  <form onSubmit={handleAddTag} className="flex gap-2 pt-1">
+                  <form onSubmit={handleAddTag} className="flex flex-col sm:flex-row gap-2 pt-1">
                     <input
                       type="text"
                       placeholder="Add new tag (press Enter)..."
                       value={newTagInput}
                       onChange={(e) => setNewTagInput(e.target.value)}
-                      className="flex-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                      className="flex-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
                     />
                     <button
                       type="submit"
                       disabled={!newTagInput.trim()}
-                      className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 text-xs font-semibold disabled:opacity-50 transition-colors"
+                      className="btn-secondary text-xs justify-center disabled:opacity-50"
                     >
-                      <Plus className="w-3.5 h-3.5" /> Tag
+                      <Plus className="w-3.5 h-3.5" /> Add Tag
+                    </button>
+                  </form>
+                )}
+              </div>
+
+              {/* Action Checklist Section */}
+              <div className="card space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-primary" />
+                    Action Checklist
+                  </h3>
+                  <span className="text-[11px] font-bold text-slate-500 tabular-nums">
+                    {(task.todoCheckList || []).filter((c) => c.isCompleted).length} /{' '}
+                    {(task.todoCheckList || []).length} done
+                  </span>
+                </div>
+
+                <div className="space-y-1.5">
+                  {(task.todoCheckList || []).map((item, idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-slate-200/80 bg-slate-50/70 hover:bg-white transition-colors"
+                    >
+                      <label className="flex items-center gap-2.5 flex-1 min-w-0 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={item.isCompleted}
+                          onChange={(e) => handleTodoToggle(idx, e.target.checked)}
+                          disabled={!canEdit || updating}
+                          className="h-4 w-4 text-primary focus:ring-primary/30 rounded border-slate-300 cursor-pointer"
+                        />
+                        <span
+                          className={`text-xs ${
+                            item.isCompleted ? 'line-through text-slate-400' : 'text-slate-700 font-medium'
+                          }`}
+                        >
+                          {item.text}
+                        </span>
+                      </label>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteChecklistItem(idx)}
+                          disabled={updating}
+                          className="text-slate-400 hover:text-rose-500 p-1 transition-colors"
+                          title="Remove item"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  {(!task.todoCheckList || task.todoCheckList.length === 0) && (
+                    <span className="text-xs text-slate-400 italic block">
+                      No checklist items yet. Add steps below to track execution progress.
+                    </span>
+                  )}
+                </div>
+
+                {canEdit && (
+                  <form onSubmit={handleAddChecklistItem} className="flex flex-col sm:flex-row gap-2 pt-1">
+                    <input
+                      type="text"
+                      placeholder="Add checklist step..."
+                      value={newChecklistItem}
+                      onChange={(e) => setNewChecklistItem(e.target.value)}
+                      className="flex-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!newChecklistItem.trim() || updating}
+                      className="px-3 py-1.5 rounded-xl bg-primary-light text-primary hover:bg-primary/15 border border-primary/25 text-xs font-semibold disabled:opacity-50 transition-colors flex items-center justify-center gap-1"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Add
                     </button>
                   </form>
                 )}
@@ -756,7 +853,7 @@ export default function ViewTaskDetails() {
 
               {/* Blockers Section */}
               <div className="card space-y-3">
-                <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5 text-rose-600">
+                <h3 className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 text-rose-600">
                   <ShieldAlert className="w-4 h-4 text-rose-500" /> Reported Blockers
                 </h3>
 
@@ -783,13 +880,13 @@ export default function ViewTaskDetails() {
                 </div>
 
                 {canEdit && (
-                  <form onSubmit={handleAddBlocker} className="flex gap-2 pt-1">
+                  <form onSubmit={handleAddBlocker} className="flex flex-col sm:flex-row gap-2 pt-1">
                     <input
                       type="text"
                       placeholder="Report a blocker..."
                       value={newBlockerInput}
                       onChange={(e) => setNewBlockerInput(e.target.value)}
-                      className="flex-1 rounded-xl border border-rose-200 px-3 py-1.5 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-rose-500"
+                      className="flex-1 rounded-xl border border-rose-200 px-3 py-1.5 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-400"
                     />
                     <button
                       type="submit"
@@ -805,7 +902,7 @@ export default function ViewTaskDetails() {
               {/* Subtasks Component */}
               <TaskSubtasks
                 parentId={task._id}
-                isAdmin={canEdit}
+                isAdmin={canCreateSubtask}
                 detailBasePath="/tasks"
                 onProgressChange={fetchTaskDetails}
                 members={members}
@@ -881,12 +978,12 @@ export default function ViewTaskDetails() {
                       idx < currentStatusIdx
                         ? 'bg-emerald-500'
                         : idx === currentStatusIdx
-                        ? 'bg-indigo-600'
+                        ? 'bg-primary'
                         : 'bg-slate-300'
                     }`}
                   />
                   <span>{s.label}</span>
-                  {task.status === s.value && <Check className="w-4 h-4 ml-auto text-indigo-600" />}
+                  {task.status === s.value && <Check className="w-4 h-4 ml-auto text-primary" />}
                 </button>
               ))}
             </div>
@@ -898,30 +995,51 @@ export default function ViewTaskDetails() {
               <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
                 Overall Progress
               </h3>
-              <span className="text-sm font-extrabold text-indigo-600 tabular-nums">
-                {task.progress || 0}%
+              <span className="text-sm font-extrabold text-primary tabular-nums">
+                {displayedProgress}%
               </span>
             </div>
             <input
               type="range"
               min={0}
               max={100}
-              value={task.progress || 0}
-              onChange={(e) => handleUpdateTaskField({ progress: Number(e.target.value) })}
+              value={displayedProgress}
+              onChange={(e) => setProgressDraft(Number(e.target.value))}
+              onMouseUp={() => {
+                if (progressDraft !== null && progressDraft !== task.progress) {
+                  void handleUpdateTaskField({ progress: progressDraft }).finally(() =>
+                    setProgressDraft(null),
+                  );
+                }
+              }}
+              onTouchEnd={() => {
+                if (progressDraft !== null && progressDraft !== task.progress) {
+                  void handleUpdateTaskField({ progress: progressDraft }).finally(() =>
+                    setProgressDraft(null),
+                  );
+                }
+              }}
+              onKeyUp={() => {
+                if (progressDraft !== null && progressDraft !== task.progress) {
+                  void handleUpdateTaskField({ progress: progressDraft }).finally(() =>
+                    setProgressDraft(null),
+                  );
+                }
+              }}
               disabled={!canEdit}
-              className="w-full h-2 bg-slate-200 rounded-full appearance-none cursor-pointer accent-indigo-600"
+              className="w-full h-2 bg-slate-200 rounded-full appearance-none cursor-pointer accent-primary"
             />
             <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
               <div
-                className="h-full bg-indigo-600 rounded-full transition-all duration-300"
-                style={{ width: `${task.progress || 0}%` }}
+                className="h-full bg-primary rounded-full transition-all duration-300"
+                style={{ width: `${displayedProgress}%` }}
               />
             </div>
           </div>
 
           {/* Assignee Card */}
           {(() => {
-            const assignedUser: any = task.assignedTo
+            const assignedUser: User | null = task.assignedTo
               ? typeof task.assignedTo === 'object'
                 ? task.assignedTo
                 : members.find((m) => String(m._id) === String(task.assignedTo)) || null
@@ -931,19 +1049,19 @@ export default function ViewTaskDetails() {
               <div className="card space-y-3">
                 <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center justify-between">
                   <span>Assignee</span>
-                  <UserIcon className="w-4 h-4 text-indigo-500" />
+                  <UserIcon className="w-4 h-4 text-primary" />
                 </h3>
 
                 {assignedUser ? (
-                  <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-50/80 border border-slate-200/80 shadow-2xs">
+                  <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-50/80 border border-slate-200/80 shadow-sm">
                     {assignedUser.profileImageUrl ? (
                       <img
-                        className="h-10 w-10 rounded-full ring-2 ring-indigo-200 object-cover shadow-2xs shrink-0"
+                        className="h-10 w-10 rounded-full ring-2 ring-primary/25 object-cover shadow-sm shrink-0"
                         src={assignedUser.profileImageUrl}
                         alt={assignedUser.name || 'Assignee'}
                       />
                     ) : (
-                      <div className="h-10 w-10 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 text-white flex items-center justify-center font-extrabold text-sm shadow-2xs shrink-0">
+                      <div className="h-10 w-10 rounded-full bg-primary/15 text-primary border border-primary/25 flex items-center justify-center font-extrabold text-sm shadow-sm shrink-0">
                         {assignedUser.name?.charAt(0)?.toUpperCase() || '?'}
                       </div>
                     )}
@@ -957,21 +1075,21 @@ export default function ViewTaskDetails() {
                     </div>
                   </div>
                 ) : (
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-400 italic flex items-center gap-2">
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-500 italic flex items-center gap-2">
                     <UserIcon className="w-4 h-4 text-slate-400 shrink-0" />
                     <span>Currently Unassigned</span>
                   </div>
                 )}
 
-                {canEdit && (
+                {canAssign && (
                   <div>
-                    <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                       {assignedUser ? 'Reassign Task' : 'Select Assignee'}
                     </label>
                     <select
                       value={typeof task.assignedTo === 'object' ? task.assignedTo?._id : task.assignedTo || ''}
-                      onChange={(e) => handleUpdateTaskField({ assignedTo: e.target.value as any })}
-                      className="w-full rounded-xl border border-slate-200/90 bg-white px-3 py-2 text-xs text-slate-800 font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all cursor-pointer shadow-2xs"
+                      onChange={(e) => handleUpdateTaskField({ assignedTo: e.target.value || null })}
+                      className="w-full rounded-xl border border-slate-200/90 bg-white px-3 py-2 text-xs text-slate-800 font-semibold focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all cursor-pointer shadow-sm"
                     >
                       <option value="">-- Unassigned --</option>
                       {members.map((m) => (
@@ -986,6 +1104,91 @@ export default function ViewTaskDetails() {
             );
           })()}
 
+          {/* Project, Sprint & Hierarchy Relations Card */}
+          {(() => {
+            const proj =
+              task.projectId && typeof task.projectId === 'object' ? task.projectId : null;
+            const sprintObj =
+              task.sprintId && typeof task.sprintId === 'object' ? task.sprintId : null;
+            const teamObj =
+              task.teamId && typeof task.teamId === 'object' ? task.teamId : null;
+            const goalList = (task.goalIds || []).filter(
+              (g): g is { _id: string; title?: string; status?: string } =>
+                Boolean(g && typeof g === 'object'),
+            );
+
+            return (
+              <div className="card space-y-3">
+                <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center justify-between">
+                  <span>Project &amp; Relations</span>
+                  <FolderKanban className="w-4 h-4 text-primary" />
+                </h3>
+
+                <div className="space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200/70">
+                    <span className="text-slate-500 font-medium">Project</span>
+                    {proj?.name ? (
+                      <Link
+                        to={`/projects/${proj._id}`}
+                        className="font-bold text-primary hover:underline truncate max-w-[160px]"
+                      >
+                        {proj.name}
+                      </Link>
+                    ) : (
+                      <span className="text-slate-400 italic">Not assigned</span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200/70">
+                    <span className="text-slate-500 font-medium flex items-center gap-1">
+                      <Zap className="w-3.5 h-3.5 text-indigo-500" /> Sprint
+                    </span>
+                    {sprintObj?.name ? (
+                      <Link
+                        to={`/sprints/${sprintObj._id}/board`}
+                        className="font-bold text-indigo-700 hover:underline truncate max-w-[160px]"
+                      >
+                        {sprintObj.name}
+                      </Link>
+                    ) : (
+                      <span className="text-slate-400 italic">Backlog</span>
+                    )}
+                  </div>
+
+                  {teamObj?.name && (
+                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200/70">
+                      <span className="text-slate-500 font-medium flex items-center gap-1">
+                        <UsersRound className="w-3.5 h-3.5 text-slate-400" /> Team
+                      </span>
+                      <span className="font-semibold text-slate-800 truncate max-w-[160px]">
+                        {teamObj.name}
+                      </span>
+                    </div>
+                  )}
+
+                  {goalList.length > 0 && (
+                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/70 space-y-1.5">
+                      <span className="text-slate-500 font-medium flex items-center gap-1">
+                        <Target className="w-3.5 h-3.5 text-emerald-500" /> Linked Goals
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {goalList.map((g) => (
+                          <Link
+                            key={g._id}
+                            to={`/goals/${g._id}`}
+                            className="inline-flex items-center px-2 py-0.5 rounded bg-white border border-slate-200 text-[11px] font-semibold text-slate-700 hover:text-primary hover:border-primary/40"
+                          >
+                            {g.title || 'Goal'}
+                          </Link>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
           {/* Effort & Impact Card */}
           <div className="card space-y-3">
             <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
@@ -995,7 +1198,7 @@ export default function ViewTaskDetails() {
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
                 <div className="text-[11px] font-semibold text-slate-500">Estimated Effort</div>
                 <div className="text-base font-extrabold text-slate-800 mt-1 flex items-center gap-1">
-                  <Clock className="w-4 h-4 text-indigo-500" />
+                  <Clock className="w-4 h-4 text-primary" />
                   {task.effortHours || 1} hrs
                 </div>
               </div>
