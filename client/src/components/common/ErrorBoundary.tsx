@@ -31,35 +31,37 @@ class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundarySta
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen flex items-center justify-center bg-app-bg">
-          <div className="max-w-md w-full bg-app-panel shadow-lg rounded-lg p-6 border border-app-border">
+        <div className="min-h-screen flex items-center justify-center bg-app-bg px-4">
+          <div className="max-w-md w-full bg-app-panel shadow-lg rounded-2xl p-6 border border-app-border">
             <div className="flex items-center justify-center w-12 h-12 mx-auto bg-rose-500/15 rounded-full">
-              <AlertTriangle className="w-6 h-6 text-rose-400" />
+              <AlertTriangle className="w-6 h-6 text-rose-500" />
             </div>
             <div className="mt-4 text-center">
-              <h3 className="text-lg font-medium text-slate-700">Something went wrong</h3>
+              <h3 className="text-lg font-bold text-slate-800">Something went wrong</h3>
               <p className="mt-2 text-sm text-slate-500">
                 We're sorry, but something unexpected happened. Please try refreshing the page.
               </p>
               {import.meta.env.MODE === 'development' && this.state.error && (
                 <details className="mt-4 text-left">
-                  <summary className="cursor-pointer text-sm text-slate-500">Error details</summary>
-                  <pre className="mt-2 text-xs text-rose-400 overflow-auto">
+                  <summary className="cursor-pointer text-xs font-semibold text-slate-500">Error details</summary>
+                  <pre className="mt-2 p-2 rounded-lg bg-slate-50 border border-slate-200 text-xs text-rose-600 overflow-auto">
                     {this.state.error.toString()}
                   </pre>
                 </details>
               )}
             </div>
-            <div className="mt-6">
+            <div className="mt-6 space-y-2">
               <button
+                type="button"
                 onClick={this.handleReset}
-                className="w-full flex justify-center py-2 px-4 border border-transparent rounded-lg text-sm font-medium text-slate-800 bg-primary hover:bg-emerald-600 transition-colors"
+                className="btn-primary w-full justify-center"
               >
                 Try Again
               </button>
               <button
+                type="button"
                 onClick={() => window.location.reload()}
-                className="mt-2 w-full flex justify-center py-2 px-4 border border-app-border rounded-lg text-sm font-medium text-slate-600 bg-app-panel2 hover:bg-gray-200 transition-colors"
+                className="btn-secondary w-full justify-center"
               >
                 Refresh Page
               </button>

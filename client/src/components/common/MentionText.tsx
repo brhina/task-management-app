@@ -1,7 +1,7 @@
 /** Render text with @mentions highlighted */
 export default function MentionText({ text }: { text: string }) {
   const parts: Array<{ type: 'text' | 'mention'; value: string }> = [];
-  const re = /@([\w.\-]+)/g;
+  const re = /@([\w.-]+)/g;
   let last = 0;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
@@ -21,7 +21,7 @@ export default function MentionText({ text }: { text: string }) {
         p.type === 'mention' ? (
           <span
             key={i}
-            className="text-cyan-400 font-medium bg-cyan-500/10 rounded px-0.5"
+            className="text-primary font-semibold bg-primary-light rounded px-1"
           >
             {p.value}
           </span>

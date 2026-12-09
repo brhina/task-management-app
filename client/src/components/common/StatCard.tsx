@@ -1,4 +1,4 @@
-import React, { ReactNode } from 'react';
+import React, { type ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
 
 export type StatCardColorTheme =
@@ -126,21 +126,21 @@ export const StatCard: React.FC<StatCardProps> = ({
   return (
     <div
       onClick={onClick}
-      className={`card p-2.5 sm:p-3 bg-white border border-slate-200/90 shadow-sm hover:border-primary/40 transition-all flex flex-col justify-between ${borderLeft} ${
+      className={`card p-3 sm:p-3.5 bg-white border border-slate-200/90 shadow-card hover:border-primary/40 hover:shadow-cardHover transition-all h-full flex flex-col justify-between ${borderLeft} ${
         onClick ? 'cursor-pointer' : ''
       } ${className}`}
     >
       <div>
-        <div className="flex items-center justify-between mb-0.5 min-h-[20px]">
+        <div className="flex items-center justify-between gap-1.5 mb-1 min-h-[22px]">
           <span
-            className={`text-[10px] uppercase font-bold tracking-wider truncate mr-1 ${theme.title}`}
+            className={`text-[10px] uppercase font-bold tracking-wider truncate ${theme.title}`}
           >
             {title}
           </span>
           <div className="flex items-center gap-1.5 shrink-0">
             {badge}
             {Icon && (
-              <div className={`p-1 rounded-lg ${theme.iconBg} ${theme.iconText}`}>
+              <div className={`p-1.5 rounded-lg ${theme.iconBg} ${theme.iconText}`}>
                 <Icon className="w-3.5 h-3.5" />
               </div>
             )}
@@ -148,7 +148,7 @@ export const StatCard: React.FC<StatCardProps> = ({
         </div>
 
         <div
-          className={`text-xl font-extrabold tabular-nums tracking-tight ${
+          className={`text-xl sm:text-2xl font-extrabold tabular-nums tracking-tight truncate ${
             valueClassName || theme.text
           }`}
         >
@@ -156,24 +156,26 @@ export const StatCard: React.FC<StatCardProps> = ({
         </div>
       </div>
 
-      <div>
-        {progressBarValue !== undefined && (
-          <div className="w-full bg-slate-100 rounded-full h-1 mt-1 overflow-hidden">
-            <div
-              className={`${progressBarColor || theme.bar} h-1 rounded-full transition-all duration-500`}
-              style={{ width: `${Math.min(Math.max(progressBarValue, 0), 100)}%` }}
-            />
-          </div>
-        )}
+      {(progressBarValue !== undefined || subtext || action) && (
+        <div className="mt-2">
+          {progressBarValue !== undefined && (
+            <div className="w-full bg-slate-100 rounded-full h-1.5 mb-1 overflow-hidden">
+              <div
+                className={`${progressBarColor || theme.bar} h-1.5 rounded-full transition-all duration-500`}
+                style={{ width: `${Math.min(Math.max(progressBarValue, 0), 100)}%` }}
+              />
+            </div>
+          )}
 
-        {subtext && (
-          <div className="text-[10px] text-slate-400 mt-0.5 font-medium truncate flex items-center gap-1">
-            {subtext}
-          </div>
-        )}
+          {subtext && (
+            <div className="text-[11px] text-slate-500 font-medium truncate flex items-center gap-1">
+              {subtext}
+            </div>
+          )}
 
-        {action && <div className="mt-1">{action}</div>}
-      </div>
+          {action && <div className="mt-1.5">{action}</div>}
+        </div>
+      )}
     </div>
   );
 };

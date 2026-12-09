@@ -66,14 +66,18 @@ function Breadcrumbs() {
           items.push({ label: 'Roles & Permissions', path: '/settings/roles' });
         } else if (path === '/settings/notifications') {
           items.push({ label: 'Notifications', path: '/settings/notifications' });
-        // Enterprise Center disabled
-        // } else if (path === '/settings/enterprise') {
-        //   items.push({ label: 'Enterprise Center', path: '/settings/enterprise' });
         } else {
           const seg = path.replace('/settings/', '');
           const formatted = seg.charAt(0).toUpperCase() + seg.slice(1);
           items.push({ label: formatted, path });
         }
+        if (isSubscribed) setBreadcrumbs(items);
+        return;
+      }
+
+      // 1b. Focus & Schedule Route
+      if (path === '/schedule') {
+        items.push({ label: 'My Focus & Schedule', path: '/schedule' });
         if (isSubscribed) setBreadcrumbs(items);
         return;
       }
@@ -212,7 +216,7 @@ function Breadcrumbs() {
         items.push({ label: 'Goals', path: '/goals' });
         try {
           const res = await api.get(`/api/goals/${goalMatch[1]}`);
-          const goal = res.data?.data;
+          const goal = res.data?.data?.goal || res.data?.data;
           items.push({ label: goal?.title || 'Goal Details', path: `/goals/${goalMatch[1]}` });
           if (path.endsWith('/edit')) {
             items.push({ label: 'Edit', path });
@@ -354,27 +358,27 @@ function Breadcrumbs() {
   if (breadcrumbs.length <= 1) return null;
 
   return (
-    <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-sm text-slate-500 overflow-x-auto py-0.5 no-scrollbar whitespace-nowrap">
+    <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-xs text-slate-500 overflow-x-auto py-0.5 no-scrollbar whitespace-nowrap">
       {breadcrumbs.map((item, index) => {
         const isLast = index === breadcrumbs.length - 1;
         const label = item.label?.trim() || 'Untitled';
         const IconComponent = getBreadcrumbIcon(label, index);
 
         return (
-          <div key={`${item.path}-${index}`} className="flex items-center gap-1.5 shrink-0">
-            {index > 0 && <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />}
+          <div key={`${item.path}-${index}`} className="flex items-center gap-1 shrink-0">
+            {index > 0 && <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
             {isLast ? (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-800 font-semibold border border-slate-200/80 text-sm shadow-2xs">
-                {IconComponent && <IconComponent className="w-4 h-4 text-primary shrink-0" />}
-                <span className="truncate max-w-[200px] sm:max-w-[320px]">{label}</span>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 font-semibold border border-slate-200/80 text-xs shadow-sm">
+                {IconComponent && <IconComponent className="w-3.5 h-3.5 text-primary shrink-0" />}
+                <span className="truncate max-w-[140px] sm:max-w-[280px]">{label}</span>
               </span>
             ) : (
               <Link
                 to={item.path}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-slate-600 hover:text-primary hover:bg-slate-100 transition-all text-sm font-medium"
+                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-slate-600 hover:text-primary hover:bg-slate-100 transition-all text-xs font-medium"
               >
-                {IconComponent && <IconComponent className="w-4 h-4 text-slate-400 hover:text-primary shrink-0" />}
-                <span className="truncate max-w-[150px] sm:max-w-[240px]">{label}</span>
+                {IconComponent && <IconComponent className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
+                <span className="truncate max-w-[110px] sm:max-w-[200px]">{label}</span>
               </Link>
             )}
           </div>

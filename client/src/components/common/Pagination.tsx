@@ -40,13 +40,14 @@ function Pagination({ pagination, onPageChange }: PaginationProps) {
   };
 
   return (
-    <div className="flex items-center justify-between pt-4">
+    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-4">
       <div className="text-xs text-slate-500">
         Showing {(page - 1) * pagination.limit + 1}–{Math.min(page * pagination.limit, total)} of{' '}
         {total}
       </div>
       <div className="flex items-center gap-1">
         <button
+          type="button"
           onClick={() => onPageChange(page - 1)}
           disabled={page <= 1}
           className="p-1.5 rounded-lg text-slate-500 hover:text-slate-700 hover:bg-gray-200/50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
@@ -55,17 +56,18 @@ function Pagination({ pagination, onPageChange }: PaginationProps) {
         </button>
         {getVisiblePages().map((p, i) =>
           p === '...' ? (
-            <span key={`dots-${i}`} className="px-1.5 text-xs text-slate-600">
+            <span key={`dots-${i}`} className="px-1.5 text-xs text-slate-500">
               ...
             </span>
           ) : (
             <button
+              type="button"
               key={p}
               onClick={() => onPageChange(p as number)}
               className={`min-w-[28px] h-7 rounded-lg text-xs font-medium transition-colors ${
                 p === page
-                  ? 'bg-primary text-white'
-                  : 'text-slate-500 hover:text-slate-700 hover:bg-gray-200/50'
+                  ? 'bg-primary text-white shadow-sm'
+                  : 'text-slate-600 hover:text-slate-800 hover:bg-gray-200/50'
               }`}
             >
               {p}
@@ -73,6 +75,7 @@ function Pagination({ pagination, onPageChange }: PaginationProps) {
           )
         )}
         <button
+          type="button"
           onClick={() => onPageChange(page + 1)}
           disabled={page >= totalPages}
           className="p-1.5 rounded-lg text-slate-500 hover:text-slate-700 hover:bg-gray-200/50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
