@@ -25,7 +25,6 @@ import {
   X,
 } from 'lucide-react';
 import PageShell from '../../components/common/PageShell';
-import StatCard from '../../components/common/StatCard';
 import api from '../../utils/axios';
 import { apiPaths } from '../../utils/apiPaths';
 import { UserContext } from '../../context/UserContext';
@@ -34,7 +33,7 @@ import SprintModal from '../../components/sprints/SprintModal';
 import MilestoneModal from '../../components/milestones/MilestoneModal';
 
 export default function ProjectSprints() {
-  const { hasPermission } = useContext(UserContext);
+  const { isAdmin } = useContext(UserContext);
   const { id } = useParams<{ id: string }>();
 
   const [projectName, setProjectName] = useState<string>('Project');
@@ -117,14 +116,18 @@ export default function ProjectSprints() {
   }, [sprints, milestones, tasks]);
 
   // Helper map: compute stats per sprint
+  const getTaskSprintId = (sprint: Task['sprintId']) =>
+    sprint && typeof sprint === 'object' ? sprint._id : sprint || '';
+
   const sprintTaskStats = useMemo(() => {
     const map = new Map<string, { total: number; completed: number; effortHours: number }>();
     for (const s of sprints) {
       map.set(s._id, { total: 0, completed: 0, effortHours: 0 });
     }
     for (const t of tasks) {
-      if (t.sprintId && map.has(t.sprintId)) {
-        const curr = map.get(t.sprintId)!;
+      const sId = getTaskSprintId(t.sprintId);
+      if (sId && map.has(sId)) {
+        const curr = map.get(sId)!;
         curr.total += 1;
         if (t.status === 'Completed') curr.completed += 1;
         curr.effortHours += t.effortHours || 0;
@@ -234,99 +237,43 @@ export default function ProjectSprints() {
   return (
     <PageShell
       title={`Sprints & Milestones — ${projectName}`}
-      subtitle="Plan agile iterations, track strategic deliverable milestones, and manage capacity"
       actions={
-        <div className="flex flex-col gap-1 p-1">
-          <button
-            type="button"
-            className="w-full text-left px-3.5 py-2 text-xs font-semibold text-cyan-600 hover:bg-cyan-50 flex items-center gap-2 rounded-lg transition-colors disabled:opacity-50"
-            onClick={handleOpenCreateSprint}
-            disabled={!hasPermission('project:update')}
-          >
-            <Plus className="w-4 h-4 text-cyan-600" />
-            New Sprint
-          </button>
-          <button
-            type="button"
-            className="w-full text-left px-3.5 py-2 text-xs font-semibold text-amber-700 hover:bg-amber-50 flex items-center gap-2 rounded-lg transition-colors disabled:opacity-50"
-            onClick={handleOpenCreateMilestone}
-            disabled={!hasPermission('project:update')}
-          >
-            <Target className="w-4 h-4 text-amber-600" />
-            New Milestone
-          </button>
-          <Link
-            to={`/projects/${id}/gantt`}
-            className="w-full text-left px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 rounded-lg transition-colors"
-          >
-            <GanttChart className="w-4 h-4 text-slate-500" />
+        <>
+          <Link to={`/projects/${id}/gantt`} className="btn-secondary text-xs">
+            <GanttChart className="w-3.5 h-3.5 text-primary" />
             Gantt Timeline
           </Link>
-          <Link
-            to="/projects"
-            className="w-full text-left px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 rounded-lg transition-colors"
+          <button
+            type="button"
+            className="btn-secondary text-xs disabled:opacity-50"
+            onClick={handleOpenCreateMilestone}
+            disabled={!isAdmin}
           >
-            <Folder className="w-4 h-4 text-slate-500" />
-            All Projects
-          </Link>
-        </div>
+            <Target className="w-3.5 h-3.5 text-amber-600" />
+            New Milestone
+          </button>
+          <button
+            type="button"
+            className="btn-primary text-xs disabled:opacity-50"
+            onClick={handleOpenCreateSprint}
+            disabled={!isAdmin}
+          >
+            <Plus className="w-3.5 h-3.5" />
+            New Sprint
+          </button>
+        </>
       }
     >
       <div className="space-y-6">
-        {/* KPI Summary Strip */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-          <StatCard
-            title="Active Sprint"
-            value={stats.activeSprint ? stats.activeSprint.name : 'No Active Sprint'}
-            icon={Zap}
-            colorTheme="cyan"
-            subtext={
-              stats.activeSprint
-                ? getDaysRemaining(stats.activeSprint.endDate)
-                : 'Plan & activate a sprint'
-            }
-          />
-
-          <StatCard
-            title="Sprint Progress"
-            value={`${stats.sprintCompletionRate}%`}
-            icon={TrendingUp}
-            colorTheme="emerald"
-            progressBarValue={stats.sprintCompletionRate}
-            subtext={`${stats.completedSprintsCount} of ${stats.totalSprints} sprints completed`}
-          />
-
-          <StatCard
-            title="Next Milestone"
-            value={stats.nextMilestone ? stats.nextMilestone.title : 'None Pending'}
-            icon={Target}
-            colorTheme="amber"
-            subtext={
-              stats.nextMilestone
-                ? `Target: ${new Date(stats.nextMilestone.targetDate).toLocaleDateString()} (${stats.totalMilestones} total)`
-                : `${stats.totalMilestones} total milestones`
-            }
-          />
-
-          <StatCard
-            title="Unassigned Backlog"
-            value={stats.unassignedTasksCount}
-            icon={ListTodo}
-            colorTheme="indigo"
-            subtext="Tasks ready for sprint assignment"
-            onClick={() => setActiveTab('backlog')}
-          />
-        </div>
-
         {/* View Switcher Tabs */}
-        <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3">
+          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 overflow-x-auto max-w-full flex-nowrap">
             <button
               type="button"
               onClick={() => setActiveTab('sprints')}
-              className={`px-4 py-2 text-xs font-semibold rounded-lg transition-all flex items-center gap-2 ${
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                 activeTab === 'sprints'
-                  ? 'bg-white text-slate-900 shadow-sm'
+                  ? 'bg-white text-primary shadow-sm'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
               }`}
             >
@@ -336,9 +283,9 @@ export default function ProjectSprints() {
             <button
               type="button"
               onClick={() => setActiveTab('milestones')}
-              className={`px-4 py-2 text-xs font-semibold rounded-lg transition-all flex items-center gap-2 ${
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                 activeTab === 'milestones'
-                  ? 'bg-white text-slate-900 shadow-sm'
+                  ? 'bg-white text-primary shadow-sm'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
               }`}
             >
@@ -348,24 +295,24 @@ export default function ProjectSprints() {
             <button
               type="button"
               onClick={() => setActiveTab('backlog')}
-              className={`px-4 py-2 text-xs font-semibold rounded-lg transition-all flex items-center gap-2 ${
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                 activeTab === 'backlog'
-                  ? 'bg-white text-slate-900 shadow-sm'
+                  ? 'bg-white text-primary shadow-sm'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
               }`}
             >
-              <Layers className="w-4 h-4 text-indigo-500" />
+              <Layers className="w-4 h-4 text-primary" />
               Backlog & Assignment
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             {activeTab === 'sprints' && (
               <button
                 type="button"
-                className="btn-primary text-xs flex items-center gap-1.5"
+                className="btn-primary text-xs"
                 onClick={handleOpenCreateSprint}
-                disabled={!hasPermission('project:update')}
+                disabled={!isAdmin}
               >
                 <Plus className="w-4 h-4" /> New Sprint
               </button>
@@ -373,9 +320,9 @@ export default function ProjectSprints() {
             {activeTab === 'milestones' && (
               <button
                 type="button"
-                className="btn-primary text-xs flex items-center gap-1.5"
+                className="btn-primary text-xs"
                 onClick={handleOpenCreateMilestone}
-                disabled={!hasPermission('project:update')}
+                disabled={!isAdmin}
               >
                 <Plus className="w-4 h-4" /> New Milestone
               </button>
@@ -390,14 +337,11 @@ export default function ProjectSprints() {
               <div className="card text-center py-12">
                 <LayoutGrid className="w-12 h-12 text-slate-300 mx-auto mb-3" />
                 <h3 className="text-base font-semibold text-slate-700">No Sprints Created Yet</h3>
-                <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-                  Create your first agile sprint to group tasks into timed iterations and track team velocity.
-                </p>
                 <button
                   type="button"
                   className="btn-primary text-xs mt-4 inline-flex items-center gap-1.5"
                   onClick={handleOpenCreateSprint}
-                  disabled={!hasPermission('project:update')}
+                  disabled={!isAdmin}
                 >
                   <Plus className="w-4 h-4" /> Create First Sprint
                 </button>
@@ -416,7 +360,7 @@ export default function ProjectSprints() {
                       key={s._id}
                       className={`card hover:shadow-md transition-all flex flex-col justify-between border-t-4 ${
                         s.status === 'Active'
-                          ? 'border-t-cyan-500 ring-1 ring-cyan-500/20'
+                          ? 'border-t-primary ring-1 ring-primary/20'
                           : s.status === 'Completed'
                           ? 'border-t-emerald-500'
                           : s.status === 'Cancelled'
@@ -427,13 +371,13 @@ export default function ProjectSprints() {
                       <div>
                         {/* Header & Status */}
                         <div className="flex items-start justify-between gap-2 mb-3">
-                          <div>
-                            <div className="flex items-center gap-2">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
                               <h3 className="text-base font-bold text-slate-800">{s.name}</h3>
                               <span
                                 className={`px-2.5 py-0.5 text-[11px] font-semibold rounded-full ${
                                   s.status === 'Active'
-                                    ? 'bg-cyan-100 text-cyan-800 border border-cyan-300'
+                                    ? 'bg-primary-light text-primary-hover border border-primary/25'
                                     : s.status === 'Completed'
                                     ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
                                     : s.status === 'Cancelled'
@@ -444,7 +388,7 @@ export default function ProjectSprints() {
                                 {s.status}
                               </span>
                             </div>
-                            <div className="text-xs text-slate-500 flex items-center gap-2 mt-1">
+                            <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2 mt-1">
                               <span className="flex items-center gap-1">
                                 <Calendar className="w-3.5 h-3.5 text-slate-400" />
                                 {new Date(s.startDate).toLocaleDateString()} – {new Date(s.endDate).toLocaleDateString()}
@@ -459,7 +403,7 @@ export default function ProjectSprints() {
                             onClick={() => handleOpenEditSprint(s)}
                             className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition-colors"
                             title="Edit Sprint"
-                            disabled={!hasPermission('project:update')}
+                            disabled={!isAdmin}
                           >
                             <Edit2 className="w-4 h-4" />
                           </button>
@@ -477,7 +421,7 @@ export default function ProjectSprints() {
                             </div>
                             <div className="w-full bg-slate-200 rounded-full h-2">
                               <div
-                                className="bg-cyan-600 h-2 rounded-full transition-all"
+                                className="bg-primary h-2 rounded-full transition-all"
                                 style={{ width: `${taskProgressPct}%` }}
                               />
                             </div>
@@ -536,7 +480,7 @@ export default function ProjectSprints() {
                                 type="button"
                                 className="btn-primary text-xs py-1 px-2.5"
                                 onClick={() => saveRetroNotes(s._id)}
-                                disabled={savingRetro || !hasPermission('project:update')}
+                                disabled={savingRetro || !isAdmin}
                               >
                                 {savingRetro ? 'Saving...' : 'Save Notes'}
                               </button>
@@ -553,11 +497,11 @@ export default function ProjectSprints() {
                       </div>
 
                       {/* Footer Quick Actions */}
-                      <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                      <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <Link
                             to={`/sprints/${s._id}/board`}
-                            className="px-3 py-1.5 text-xs font-semibold text-cyan-700 bg-cyan-50 hover:bg-cyan-100 rounded-lg transition-colors flex items-center gap-1"
+                            className="px-3 py-1.5 text-xs font-semibold text-primary-hover bg-primary-light hover:bg-primary/15 rounded-lg transition-colors flex items-center gap-1"
                           >
                             <LayoutGrid className="w-3.5 h-3.5" /> Sprint Board
                           </Link>
@@ -572,7 +516,7 @@ export default function ProjectSprints() {
                         </div>
 
                         {/* Status Transition Quick Buttons */}
-                        {hasPermission('project:update') && (
+                        {isAdmin && (
                           <div className="flex items-center gap-1">
                             {s.status === 'Planned' && (
                               <button
@@ -610,14 +554,11 @@ export default function ProjectSprints() {
               <div className="card text-center py-12">
                 <Target className="w-12 h-12 text-slate-300 mx-auto mb-3" />
                 <h3 className="text-base font-semibold text-slate-700">No Milestones Set</h3>
-                <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-                  Set strategic target dates and group key deliverables to measure major project achievements.
-                </p>
                 <button
                   type="button"
                   className="btn-primary text-xs mt-4 inline-flex items-center gap-1.5"
                   onClick={handleOpenCreateMilestone}
-                  disabled={!hasPermission('project:update')}
+                  disabled={!isAdmin}
                 >
                   <Plus className="w-4 h-4" /> Create First Milestone
                 </button>
@@ -625,7 +566,7 @@ export default function ProjectSprints() {
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {milestones.map((m) => {
-                  const linkedTasks = tasks.filter((t) => (m.taskIds || []).includes(t._id as any));
+                  const linkedTasks = tasks.filter((t) => (m.taskIds || []).includes(t._id));
                   const completedTasksCount = linkedTasks.filter((t) => t.status === 'Completed').length;
                   const progressPct = m.progress ?? (linkedTasks.length > 0 ? Math.round((completedTasksCount / linkedTasks.length) * 100) : 0);
 
@@ -641,25 +582,25 @@ export default function ProjectSprints() {
                           : isAtRisk
                           ? 'border-l-rose-500'
                           : m.status === 'In Progress'
-                          ? 'border-l-cyan-500'
+                          ? 'border-l-primary'
                           : 'border-l-amber-400'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2 mb-2">
-                        <div>
-                          <div className="flex items-center gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
                             <h3 className="text-base font-bold text-slate-800">{m.title}</h3>
                             <select
                               value={m.status}
-                              onChange={(e) => handleUpdateMilestoneStatus(m._id, e.target.value as any)}
-                              disabled={!hasPermission('project:update')}
+                              onChange={(e) => handleUpdateMilestoneStatus(m._id, e.target.value as 'Planned' | 'In Progress' | 'Completed' | 'At Risk')}
+                              disabled={!isAdmin}
                               className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border cursor-pointer ${
                                 isCompleted
                                   ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
                                   : isAtRisk
                                   ? 'bg-rose-100 text-rose-800 border-rose-300'
                                   : m.status === 'In Progress'
-                                  ? 'bg-cyan-100 text-cyan-800 border-cyan-300'
+                                  ? 'bg-primary-light text-primary-hover border-primary/30'
                                   : 'bg-amber-100 text-amber-800 border-amber-300'
                               }`}
                             >
@@ -679,7 +620,7 @@ export default function ProjectSprints() {
                           onClick={() => handleOpenEditMilestone(m)}
                           className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition-colors"
                           title="Edit Milestone"
-                          disabled={!hasPermission('project:update')}
+                          disabled={!isAdmin}
                         >
                           <Edit2 className="w-4 h-4" />
                         </button>
@@ -744,21 +685,18 @@ export default function ProjectSprints() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200">
               <div>
                 <h3 className="text-base font-semibold text-slate-800">Task Allocation Matrix</h3>
-                <p className="text-xs text-slate-500">
-                  Assign project backlog tasks into active or upcoming sprints and monitor effort hours
-                </p>
               </div>
 
               {/* Filters */}
-              <div className="flex items-center gap-2">
-                <div className="relative min-w-[200px]">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                <div className="relative flex-1 sm:flex-initial min-w-[180px] sm:w-52">
                   <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                   <input
                     type="text"
                     placeholder="Filter tasks..."
                     value={backlogSearch}
                     onChange={(e) => setBacklogSearch(e.target.value)}
-                    className="w-full pl-9 pr-8 py-1.5 bg-slate-50 border border-slate-200/80 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500/40 transition-all shadow-2xs"
+                    className="w-full pl-9 pr-8 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all shadow-sm"
                   />
                   {backlogSearch && (
                     <button
@@ -772,12 +710,12 @@ export default function ProjectSprints() {
                   )}
                 </div>
 
-                <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg">
+                <div className="inline-flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 self-start sm:self-auto">
                   <button
                     type="button"
                     onClick={() => setBacklogFilter('all')}
-                    className={`px-2.5 py-1 text-[11px] font-semibold rounded ${
-                      backlogFilter === 'all' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-600'
+                    className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg ${
+                      backlogFilter === 'all' ? 'bg-white text-primary shadow-sm' : 'text-slate-600'
                     }`}
                   >
                     All ({tasks.length})
@@ -785,8 +723,8 @@ export default function ProjectSprints() {
                   <button
                     type="button"
                     onClick={() => setBacklogFilter('unassigned')}
-                    className={`px-2.5 py-1 text-[11px] font-semibold rounded ${
-                      backlogFilter === 'unassigned' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-600'
+                    className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg ${
+                      backlogFilter === 'unassigned' ? 'bg-white text-primary shadow-sm' : 'text-slate-600'
                     }`}
                   >
                     Unassigned ({stats.unassignedTasksCount})
@@ -794,8 +732,8 @@ export default function ProjectSprints() {
                   <button
                     type="button"
                     onClick={() => setBacklogFilter('assigned')}
-                    className={`px-2.5 py-1 text-[11px] font-semibold rounded ${
-                      backlogFilter === 'assigned' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-600'
+                    className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg ${
+                      backlogFilter === 'assigned' ? 'bg-white text-primary shadow-sm' : 'text-slate-600'
                     }`}
                   >
                     Assigned
@@ -825,22 +763,20 @@ export default function ProjectSprints() {
                     </tr>
                   ) : (
                     filteredBacklogTasks.map((t) => {
-                      const currentSprint = sprints.find((s) => s._id === t.sprintId);
-
                       return (
                         <tr key={t._id} className="hover:bg-slate-50/80 transition-colors">
                           <td className="py-2.5 px-3 font-medium text-slate-800 max-w-xs truncate">
-                            <Link to={`/tasks/${t._id}`} className="hover:text-cyan-600 truncate block">
+                            <Link to={`/tasks/${t._id}`} className="hover:text-primary truncate block">
                               {t.title}
                             </Link>
                           </td>
                           <td className="py-2.5 px-3">
                             <span
-                              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap ${
                                 t.status === 'Completed'
                                   ? 'bg-emerald-100 text-emerald-800'
                                   : t.status === 'In Progress'
-                                  ? 'bg-cyan-100 text-cyan-800'
+                                  ? 'bg-primary-light text-primary-hover'
                                   : 'bg-slate-100 text-slate-700'
                               }`}
                             >
@@ -866,9 +802,9 @@ export default function ProjectSprints() {
                           <td className="py-2.5 px-3">
                             <select
                               className="input-field text-xs py-1"
-                              value={t.sprintId || ''}
+                              value={getTaskSprintId(t.sprintId)}
                               onChange={(e) => handleAssignTaskSprint(t._id, e.target.value || null)}
-                              disabled={!hasPermission('task:assign')}
+                              disabled={!isAdmin}
                             >
                               <option value="">Unassigned (Backlog)</option>
                               {sprints.map((s) => (
