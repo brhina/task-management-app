@@ -17,39 +17,27 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import PageShell from '../../components/common/PageShell';
-import StatCard from '../../components/common/StatCard';
 import FilterToolbar from '../../components/common/FilterToolbar';
 import AdvancedTable, { RowActions, type Column } from '../../components/common/AdvancedTable';
-import api from '../../utils/axios';
+import api, { getApiErrorMessage } from '../../utils/axios';
 import { apiPaths } from '../../utils/apiPaths';
 import { UserContext } from '../../context/UserContext';
 import CreateGoal from './CreateGoal';
-import type { Goal, GoalTimeframe, GoalStatus, GoalCategory, KeyResult } from '../../types';
+import {
+  GOAL_CATEGORIES,
+  GOAL_STATUSES,
+  GOAL_STATUS_COLORS,
+  GOAL_TIMEFRAMES,
+  TIMEFRAME_COLORS,
+} from '../../constants/goalMeta';
+import type { Goal, KeyResult } from '../../types';
 
-const TIMEFRAMES: GoalTimeframe[] = ['Weekly', 'Monthly', 'Quarterly', 'Yearly', 'Custom'];
-const STATUSES: GoalStatus[] = ['Not Started', 'In Progress', 'On Track', 'At Risk', 'Behind', 'Completed', 'Closed'];
-const CATEGORIES: GoalCategory[] = ['Company', 'Team', 'Individual'];
-
-const TIMEFRAME_COLORS: Record<string, string> = {
-  Weekly: 'bg-cyan-500/15 text-cyan-400 border-cyan-500/30',
-  Monthly: 'bg-blue-500/15 text-blue-400 border-blue-500/30',
-  Quarterly: 'bg-violet-500/15 text-violet-400 border-violet-500/30',
-  Yearly: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
-  Custom: 'bg-slate-500/15 text-slate-500 border-slate-500/30',
-};
-
-const GOAL_STATUS_COLORS: Record<string, string> = {
-  'Not Started': 'bg-slate-100 text-slate-600 border-slate-300',
-  'In Progress': 'bg-blue-500/15 text-blue-600 border-blue-500/30',
-  'On Track': 'bg-emerald-500/15 text-emerald-600 border-emerald-500/30',
-  'At Risk': 'bg-amber-500/15 text-amber-600 border-amber-500/30',
-  Behind: 'bg-rose-500/15 text-rose-600 border-rose-500/30',
-  Completed: 'bg-emerald-600/20 text-emerald-700 border-emerald-600/40',
-  Closed: 'bg-gray-200 text-gray-700 border-gray-300',
-};
+const TIMEFRAMES = GOAL_TIMEFRAMES.map((t) => t.value);
+const STATUSES = GOAL_STATUSES;
+const CATEGORIES = GOAL_CATEGORIES;
 
 function Goals() {
-  const { user, canAccessAdminSuite, hasPermission } = useContext(UserContext);
+  const { user, isAdmin } = useContext(UserContext);
   const navigate = useNavigate();
   const [goals, setGoals] = useState<Goal[]>([]);
   const [loading, setLoading] = useState(true);
@@ -89,8 +77,8 @@ function Goals() {
         })
       );
       setGoalKRsMap(krMap);
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to load goals');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to load goals'));
     } finally {
       setLoading(false);
     }
@@ -114,192 +102,114 @@ function Goals() {
     });
   }, [goals, timeframeFilter, statusFilter, categoryFilter, searchTerm]);
 
-  // Calculated Statistics for Overview Cards
-  const stats = useMemo(() => {
-    const total = goals.length;
-    const completed = goals.filter((g) => g.status === 'Completed').length;
-    const onTrack = goals.filter((g) => g.status === 'On Track' || g.status === 'In Progress' || !g.status).length;
-    const atRiskOrBehind = goals.filter((g) => g.status === 'At Risk' || g.status === 'Behind').length;
-
-    let totalProgressSum = 0;
-    goals.forEach((g) => {
-      const krs = goalKRsMap[g._id] || [];
-      if (krs.length > 0) {
-        const krAvg = Math.round(krs.reduce((sum, kr) => sum + (kr.progressPercent || 0), 0) / krs.length);
-        totalProgressSum += krAvg;
-      } else if (g.targetValue && g.targetValue > 0) {
-        totalProgressSum += Math.min(100, Math.round(((g.currentValue || 0) / g.targetValue) * 100));
-      }
-    });
-
-    const avgProgress = total > 0 ? Math.round(totalProgressSum / total) : 0;
-    const onTrackPct = total > 0 ? Math.round(((onTrack + completed) / total) * 100) : 0;
-
-    return { total, completed, onTrack, atRiskOrBehind, avgProgress, onTrackPct };
-  }, [goals, goalKRsMap]);
-
-  if (!user || !canAccessAdminSuite()) {
+  if (!user) {
     return (
-      <PageShell title="Access Denied" subtitle="You don't have permission to access this page." />
+      <PageShell title="Please Log In" subtitle="You need to be logged in to view goals." />
     );
   }
 
   return (
     <PageShell
       title="Goals & OKRs"
-      subtitle="Strategic objectives, key results, and outcome alignment map"
       actions={
-        <div className="flex flex-col gap-1 p-1">
-          <button
-            type="button"
-            onClick={fetchGoals}
-            className="w-full text-left px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 rounded-lg transition-colors"
-          >
-            <RefreshCw className={`w-4 h-4 text-slate-500 ${loading ? 'animate-spin' : ''}`} />
-            Refresh Goals
+        <>
+          <button type="button" onClick={fetchGoals} className="btn-secondary text-xs">
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
           </button>
-          {hasPermission('goal:manage') && (
-            <button
-              type="button"
-              onClick={() => setShowCreateGoal(true)}
-              className="w-full text-left px-3.5 py-2 text-xs font-semibold text-primary hover:bg-primary/10 flex items-center gap-2 rounded-lg transition-colors"
-            >
-              <Plus className="w-4 h-4 text-primary" />
+          {isAdmin && (
+            <button type="button" onClick={() => setShowCreateGoal(true)} className="btn-primary text-xs">
+              <Plus className="w-3.5 h-3.5" />
               Create Goal
             </button>
           )}
-        </div>
+        </>
       }
     >
       <div className="space-y-5">
         {error && <div className="alert-error">{error}</div>}
 
-        {/* Top KPI Statistics Overview Header */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-          <StatCard
-            title="Total OKRs"
-            value={stats.total}
-            icon={Target}
-            colorTheme="slate"
-            subtext="Across all departments"
-          />
-          <StatCard
-            title="Completed"
-            value={stats.completed}
-            icon={CheckCircle2}
-            colorTheme="emerald"
-            subtext="Achieved Objectives"
-          />
-          <StatCard
-            title="On Track"
-            value={`${stats.onTrackPct}%`}
-            icon={TrendingUp}
-            colorTheme="blue"
-            subtext={`${stats.onTrack} goals performing well`}
-          />
-          <StatCard
-            title="At Risk / Behind"
-            value={stats.atRiskOrBehind}
-            icon={AlertTriangle}
-            colorTheme="rose"
-            subtext="Require check-in"
-          />
-          <StatCard
-            title="Avg Org Progress"
-            value={`${stats.avgProgress}%`}
-            icon={Zap}
-            colorTheme="amber"
-            progressBarValue={stats.avgProgress}
-            progressBarColor="bg-gradient-to-r from-primary to-emerald-500"
-            className="col-span-2 sm:col-span-1"
-          />
-        </div>
-
         {/* Controls & Filter Toolbar with View Switcher */}
-        <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
-          <div className="flex-1">
-            <FilterToolbar
-              searchValue={searchTerm}
-              onSearchChange={setSearchTerm}
-              searchPlaceholder="Search OKRs by objective, metric..."
-              filters={[
-                {
-                  id: 'statusFilter',
-                  label: 'Status',
-                  value: statusFilter,
-                  onChange: setStatusFilter,
-                  options: [
-                    { value: '', label: 'All Statuses' },
-                    ...STATUSES.map((s) => ({ value: s, label: s })),
-                  ],
-                },
-                {
-                  id: 'categoryFilter',
-                  label: 'Category',
-                  value: categoryFilter,
-                  onChange: setCategoryFilter,
-                  options: [
-                    { value: '', label: 'All Categories' },
-                    ...CATEGORIES.map((c) => ({ value: c, label: c })),
-                  ],
-                },
-                {
-                  id: 'timeframeFilter',
-                  label: 'Timeframe',
-                  value: timeframeFilter,
-                  onChange: setTimeframeFilter,
-                  options: [
-                    { value: '', label: 'All Timeframes' },
-                    ...TIMEFRAMES.map((t) => ({ value: t, label: t })),
-                  ],
-                },
-              ]}
-            />
-          </div>
-
-          {/* View Switcher Toggle Buttons */}
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200 shrink-0 self-end md:self-auto">
-            <button
-              type="button"
-              onClick={() => setViewMode('grid')}
-              className={`p-1.5 rounded-md text-xs font-semibold flex items-center gap-1 transition-all ${
-                viewMode === 'grid'
-                  ? 'bg-white text-primary shadow-sm'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
-              title="Grid View"
-            >
-              <LayoutGrid className="w-4 h-4" />
-              <span className="hidden sm:inline">Grid</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('table')}
-              className={`p-1.5 rounded-md text-xs font-semibold flex items-center gap-1 transition-all ${
-                viewMode === 'table'
-                  ? 'bg-white text-primary shadow-sm'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
-              title="Table View"
-            >
-              <List className="w-4 h-4" />
-              <span className="hidden sm:inline">Table</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('tree')}
-              className={`p-1.5 rounded-md text-xs font-semibold flex items-center gap-1 transition-all ${
-                viewMode === 'tree'
-                  ? 'bg-white text-primary shadow-sm'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
-              title="Hierarchy Alignment View"
-            >
-              <GitFork className="w-4 h-4" />
-              <span className="hidden sm:inline">Alignment</span>
-            </button>
-          </div>
-        </div>
+        <FilterToolbar
+          searchValue={searchTerm}
+          onSearchChange={setSearchTerm}
+          searchPlaceholder="Search OKRs by objective, metric..."
+          filters={[
+            {
+              id: 'statusFilter',
+              label: 'Status',
+              value: statusFilter,
+              onChange: setStatusFilter,
+              options: [
+                { value: '', label: 'All Statuses' },
+                ...STATUSES.map((s) => ({ value: s, label: s })),
+              ],
+            },
+            {
+              id: 'categoryFilter',
+              label: 'Category',
+              value: categoryFilter,
+              onChange: setCategoryFilter,
+              options: [
+                { value: '', label: 'All Categories' },
+                ...CATEGORIES.map((c) => ({ value: c, label: c })),
+              ],
+            },
+            {
+              id: 'timeframeFilter',
+              label: 'Timeframe',
+              value: timeframeFilter,
+              onChange: setTimeframeFilter,
+              options: [
+                { value: '', label: 'All Timeframes' },
+                ...TIMEFRAMES.map((t) => ({ value: t, label: t })),
+              ],
+            },
+          ]}
+          actions={
+            <div className="inline-flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0 overflow-x-auto max-w-full">
+              <button
+                type="button"
+                onClick={() => setViewMode('grid')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                  viewMode === 'grid'
+                    ? 'bg-white text-primary shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+                title="Grid View"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>Grid</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('table')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                  viewMode === 'table'
+                    ? 'bg-white text-primary shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+                title="Table View"
+              >
+                <List className="w-3.5 h-3.5" />
+                <span>Table</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('tree')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                  viewMode === 'tree'
+                    ? 'bg-white text-primary shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+                title="Hierarchy Alignment View"
+              >
+                <GitFork className="w-3.5 h-3.5" />
+                <span>Alignment</span>
+              </button>
+            </div>
+          }
+        />
 
         {/* Content Views */}
         {loading ? (
@@ -308,14 +218,14 @@ function Goals() {
           </div>
         ) : filteredGoals.length === 0 ? (
           <div className="card text-center py-16">
-            <Zap className="w-12 h-12 text-slate-400 mx-auto mb-3" />
+            <Zap className="w-12 h-12 text-slate-300 mx-auto mb-3" />
             <h3 className="text-base font-bold text-slate-700">No OKRs found</h3>
-            <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-              {goals.length === 0
-                ? 'Create your first goal to align team tasks with measurable business outcomes.'
-                : 'No goals match your current filters.'}
-            </p>
-            {hasPermission('goal:manage') && goals.length === 0 && (
+            {goals.length > 0 && (
+              <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                No goals match your current filters.
+              </p>
+            )}
+            {isAdmin && goals.length === 0 && (
               <button
                 type="button"
                 onClick={() => setShowCreateGoal(true)}
@@ -518,7 +428,7 @@ function Goals() {
                 columns={goalColumns}
                 onRowClick={(g) => navigate(`/goals/${g._id}`)}
                 emptyMessage="No goals match your filters."
-                emptyIcon={<Zap className="w-12 h-12 text-slate-400 mx-auto mb-3" />}
+                emptyIcon={<Zap className="w-12 h-12 text-slate-300 mx-auto mb-3" />}
               />
             );
           })()
@@ -527,29 +437,29 @@ function Goals() {
           <div className="space-y-4">
             {filteredGoals.map((g) => (
               <div key={g._id} className="card p-4">
-                <div className="flex justify-between items-center mb-3 border-b border-slate-100 pb-2">
-                  <div className="flex items-center gap-2">
-                    <Target className="w-4 h-4 text-primary" />
-                    <Link to={`/goals/${g._id}`} className="text-sm font-bold text-slate-800 hover:text-primary">
+                <div className="flex flex-wrap justify-between items-center gap-2 mb-3 border-b border-slate-100 pb-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Target className="w-4 h-4 text-primary shrink-0" />
+                    <Link to={`/goals/${g._id}`} className="text-sm font-bold text-slate-800 hover:text-primary truncate">
                       {g.title}
                     </Link>
                   </div>
-                  <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full border ${GOAL_STATUS_COLORS[g.status] || GOAL_STATUS_COLORS['On Track']}`}>
+                  <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full border shrink-0 ${GOAL_STATUS_COLORS[g.status] || GOAL_STATUS_COLORS['On Track']}`}>
                     {g.status || 'On Track'}
                   </span>
                 </div>
 
-                <div className="pl-4 space-y-2 border-l-2 border-slate-200 ml-2">
+                <div className="pl-3 sm:pl-4 space-y-2 border-l-2 border-slate-200 ml-1 sm:ml-2">
                   {(goalKRsMap[g._id] || []).length === 0 ? (
                     <div className="text-xs text-slate-400 italic">No Key Results added yet.</div>
                   ) : (
                     (goalKRsMap[g._id] || []).map((kr) => (
-                      <div key={kr._id} className="flex items-center justify-between p-2 rounded bg-slate-50 border border-slate-200 text-xs">
-                        <div className="flex items-center gap-2">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-violet-500" />
-                          <span className="font-semibold text-slate-700">{kr.title}</span>
+                      <div key={kr._id} className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-primary shrink-0" />
+                          <span className="font-semibold text-slate-700 break-words">{kr.title}</span>
                         </div>
-                        <span className="font-bold text-slate-800">{kr.progressPercent || 0}%</span>
+                        <span className="font-bold text-slate-800 tabular-nums shrink-0">{kr.progressPercent || 0}%</span>
                       </div>
                     ))
                   )}

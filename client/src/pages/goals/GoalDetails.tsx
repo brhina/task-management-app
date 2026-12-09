@@ -1,36 +1,22 @@
-import { useContext, useEffect, useMemo, useState } from 'react';
+import { useContext, useEffect, useMemo, useState, useCallback } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Folder, ChevronRight, ClipboardList, Target, User as UserIcon, Plus, CheckCircle2, Pencil, ArrowLeft, CornerDownRight } from 'lucide-react';
 import PageShell from '../../components/common/PageShell';
 import ConfirmModal from '../../components/common/ConfirmModal';
-import api from '../../utils/axios';
+import api, { getApiErrorMessage } from '../../utils/axios';
 import { apiPaths } from '../../utils/apiPaths';
 import { UserContext } from '../../context/UserContext';
 import { getStatusColor, getPriorityColor } from '../../constants/taskStatus';
 import KeyResultCheckInModal from '../../components/goals/KeyResultCheckInModal';
 import OKRTreeVisualizer from '../../components/goals/OKRTreeVisualizer';
+import {
+  GOAL_STATUS_COLORS,
+  TIMEFRAME_COLORS,
+} from '../../constants/goalMeta';
 import type { Goal, Project, Task, KeyResult, KeyResultUnit } from '../../types';
 
-const TIMEFRAME_COLORS: Record<string, string> = {
-  Weekly: 'bg-cyan-500/15 text-cyan-400 border-cyan-500/30',
-  Monthly: 'bg-blue-500/15 text-blue-400 border-blue-500/30',
-  Quarterly: 'bg-violet-500/15 text-violet-400 border-violet-500/30',
-  Yearly: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
-  Custom: 'bg-slate-500/15 text-slate-500 border-slate-500/30',
-};
-
-const GOAL_STATUS_COLORS: Record<string, string> = {
-  'Not Started': 'bg-slate-100 text-slate-600 border-slate-300',
-  'In Progress': 'bg-blue-500/15 text-blue-600 border-blue-500/30',
-  'On Track': 'bg-emerald-500/15 text-emerald-600 border-emerald-500/30',
-  'At Risk': 'bg-amber-500/15 text-amber-600 border-amber-500/30',
-  Behind: 'bg-rose-500/15 text-rose-600 border-rose-500/30',
-  Completed: 'bg-emerald-600/20 text-emerald-700 border-emerald-600/40',
-  Closed: 'bg-gray-200 text-gray-700 border-gray-300',
-};
-
 function GoalDetails() {
-  const { user, canAccessAdminSuite, hasPermission } = useContext(UserContext);
+  const { user, isAdmin } = useContext(UserContext);
   const { id } = useParams<{ id: string }>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -47,7 +33,7 @@ function GoalDetails() {
   const [krMetric, setKrMetric] = useState('');
   const [krUnit, setKrUnit] = useState<KeyResultUnit>('percentage');
 
-  const fetchDetails = async () => {
+  const fetchDetails = useCallback(async () => {
     try {
       setLoading(true);
       setError('');
@@ -59,16 +45,16 @@ function GoalDetails() {
       setLinkedProjects(res.data?.data?.linkedProjects || []);
       setLinkedTasks(res.data?.data?.linkedTasks || []);
       setKeyResults(krRes.data?.data || []);
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to load goal details');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to load goal details'));
     } finally {
       setLoading(false);
     }
-  };
+  }, [id]);
 
   useEffect(() => {
     fetchDetails();
-  }, [id]);
+  }, [fetchDetails]);
 
   const addKeyResult = async () => {
     if (!krTitle.trim() || !id) return;
@@ -87,8 +73,8 @@ function GoalDetails() {
       setKrTarget(100);
       setKrStart(0);
       fetchDetails();
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to create Key Result');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to create Key Result'));
     }
   };
 
@@ -110,8 +96,8 @@ function GoalDetails() {
       await api.delete(apiPaths.KEY_RESULTS.DELETE.replace(':id', deleteKrModal.krId));
       setKeyResults((prev) => prev.filter((k) => k._id !== deleteKrModal.krId));
       fetchDetails();
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to delete Key Result');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to delete Key Result'));
     } finally {
       setDeleteKrModal({ isOpen: false, krId: '' });
     }
@@ -134,8 +120,8 @@ function GoalDetails() {
     return Math.min(100, Math.round(((goal.currentValue || 0) / goal.targetValue) * 100));
   }, [goal, keyResults]);
 
-  if (!user || !canAccessAdminSuite()) {
-    return <PageShell title="Access Denied" subtitle="Admin permission required." />;
+  if (!user) {
+    return <PageShell title="Please Log In" subtitle="You need to be logged in to view goal details." />;
   }
 
   if (loading) {
@@ -180,22 +166,16 @@ function GoalDetails() {
         </div>
       }
       actions={
-        <div className="flex flex-col gap-1 p-1">
-          <Link
-            to={`/goals/${id}/edit`}
-            className="w-full text-left px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 rounded-lg transition-colors"
-          >
-            <Pencil className="w-4 h-4 text-slate-500" />
-            Edit Goal
-          </Link>
-          <Link
-            to="/goals"
-            className="w-full text-left px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 rounded-lg transition-colors"
-          >
-            <ArrowLeft className="w-4 h-4 text-slate-500" />
+        <>
+          <Link to="/goals" className="btn-secondary text-xs">
+            <ArrowLeft className="w-3.5 h-3.5" />
             Back to Goals
           </Link>
-        </div>
+          <Link to={`/goals/${id}/edit`} className="btn-primary text-xs">
+            <Pencil className="w-3.5 h-3.5" />
+            Edit Goal
+          </Link>
+        </>
       }
     >
       {error && <div className="alert-error mb-4">{error}</div>}
@@ -236,7 +216,7 @@ function GoalDetails() {
           <div className="card space-y-4">
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
               <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-5 h-5 text-violet-600" />
+                <CheckCircle2 className="w-5 h-5 text-primary" />
                 <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wide">
                   Key Results ({keyResults.length})
                 </h3>
@@ -249,35 +229,35 @@ function GoalDetails() {
                 return (
                   <div
                     key={kr._id}
-                    className="border border-slate-200/80 rounded-xl p-4 bg-white hover:shadow-sm transition-all"
+                    className="border border-slate-200/80 rounded-xl p-3.5 sm:p-4 bg-white hover:shadow-sm transition-all"
                   >
-                    <div className="flex justify-between items-start gap-3 mb-2">
-                      <div>
-                        <div className="text-sm font-semibold text-slate-800">{kr.title}</div>
-                        <div className="flex items-center gap-2 text-xs text-slate-500 mt-1">
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 mb-2">
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-slate-800 break-words">{kr.title}</div>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mt-1">
                           {kr.metric && (
                             <span className="bg-slate-100 px-2 py-0.5 rounded text-[11px]">
                               Metric: {kr.metric}
                             </span>
                           )}
-                          <span className="bg-violet-50 text-violet-700 px-2 py-0.5 rounded text-[11px] font-medium uppercase">
+                          <span className="bg-primary-light text-primary-hover px-2 py-0.5 rounded text-[11px] font-medium uppercase">
                             {kr.unit || 'percentage'}
                           </span>
                         </div>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 shrink-0">
                         <button
                           type="button"
                           onClick={() => setSelectedKRForCheckIn(kr)}
-                          className="px-3 py-1 text-xs font-semibold rounded-lg bg-violet-600 text-white hover:bg-violet-700 transition-colors shadow-sm"
+                          className="btn-primary text-xs py-1 px-3"
                         >
                           Check in
                         </button>
                         <button
                           type="button"
-                          className="text-xs text-slate-400 hover:text-rose-500 disabled:opacity-50 p-1"
+                          className="text-xs text-slate-500 hover:text-rose-600 disabled:opacity-50 px-1.5 py-1 rounded hover:bg-rose-50 transition-colors"
                           onClick={() => deleteKeyResult(kr._id)}
-                          disabled={!hasPermission('goal:manage')}
+                          disabled={!isAdmin}
                         >
                           Delete
                         </button>
@@ -293,7 +273,7 @@ function GoalDetails() {
                       </div>
                       <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
                         <div
-                          className="h-full bg-gradient-to-r from-violet-500 to-indigo-500 rounded-full transition-all"
+                          className="h-full bg-gradient-to-r from-primary to-emerald-500 rounded-full transition-all"
                           style={{ width: `${krPct}%` }}
                         />
                       </div>
@@ -304,7 +284,7 @@ function GoalDetails() {
             </div>
 
             {/* Add Key Result Form */}
-            {hasPermission('goal:manage') && (
+            {isAdmin && (
               <div className="pt-3 border-t border-slate-100">
                 <div className="text-xs font-semibold text-slate-600 mb-2">Add New Key Result</div>
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
@@ -331,19 +311,19 @@ function GoalDetails() {
                     <option value="boolean">Boolean (Yes/No)</option>
                   </select>
                 </div>
-                <div className="flex items-center gap-2 mt-2">
-                  <div className="flex items-center gap-1 text-xs text-slate-500">
+                <div className="flex flex-wrap items-center justify-between gap-2 mt-2">
+                  <div className="flex items-center gap-1.5 text-xs text-slate-500">
                     <span>Target:</span>
                     <input
                       type="number"
-                      className="input-field text-xs w-20 py-1"
+                      className="input-field text-xs w-24 py-1"
                       value={krTarget}
                       onChange={(e) => setKrTarget(Number(e.target.value))}
                     />
                   </div>
                   <button
                     type="button"
-                    className="btn-primary text-xs ml-auto flex items-center gap-1 py-1.5"
+                    className="btn-primary text-xs py-1.5"
                     onClick={addKeyResult}
                   >
                     <Plus className="w-3.5 h-3.5" />
@@ -420,20 +400,20 @@ function GoalDetails() {
                       t.parentTaskId
                         ? `/tasks/${
                             typeof t.parentTaskId === 'object'
-                              ? (t.parentTaskId as any)._id
+                              ? t.parentTaskId._id
                               : t.parentTaskId
                           }?subtaskId=${t._id}`
                         : `/tasks/${t._id}`
                     }
-                    className={`flex items-center gap-3 py-2.5 px-2 rounded-lg hover:bg-slate-50 transition-colors group ${t.parentTaskId ? 'ml-4 pl-3 border-l-2 border-indigo-400/40 bg-slate-50/50' : ''}`}
+                    className={`flex items-center gap-3 py-2.5 px-2 rounded-lg hover:bg-slate-50 transition-colors group ${t.parentTaskId ? 'ml-4 pl-3 border-l-2 border-primary/35 bg-slate-50/50' : ''}`}
                   >
                     {t.parentTaskId && (
-                      <CornerDownRight className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                      <CornerDownRight className="w-3.5 h-3.5 text-primary shrink-0" />
                     )}
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
                         {t.parentTaskId && (
-                          <span className="px-1.5 py-0.2 rounded text-[9px] font-extrabold bg-indigo-50 text-indigo-700 border border-indigo-200 uppercase tracking-wider shrink-0">
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-primary-light text-primary border border-primary/20 uppercase tracking-wider shrink-0">
                             Subtask
                           </span>
                         )}
