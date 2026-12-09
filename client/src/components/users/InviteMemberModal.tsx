@@ -1,254 +1,258 @@
-import { UserPlus, Check, ClipboardCopy, CheckCircle2, AlertTriangle } from 'lucide-react';
-
-export interface CustomRoleOption {
-  _id: string;
-  name: string;
-  description?: string;
-  permissions: string[];
-}
+import { Mail, UserPlus, CheckCircle2, Copy, Link2, Lock, User as UserIcon } from 'lucide-react';
+import Modal from '../common/Modal';
+import type { UserRole } from '../../types';
 
 export interface InviteModalState {
   isOpen: boolean;
+  mode: 'create' | 'invite';
+  name: string;
   email: string;
-  role: string; // 'OrgMember' | 'OrgAdmin' | 'Manager' | 'Viewer' | 'Custom'
-  customRoleId?: string;
+  password: string;
+  role: UserRole;
+  weeklyCapacityHours: number;
   loading: boolean;
   error: string;
-  inviteToken: string | null;
+  inviteUrl: string | null;
   copied: boolean;
-  userLookup: {
-    loading: boolean;
-    found: boolean | null;
-    user: { _id: string; name: string; email: string; profileImageUrl?: string } | null;
-  };
-  mode: 'invite' | 'add';
 }
 
 interface InviteMemberModalProps {
   state: InviteModalState;
-  customRoles?: CustomRoleOption[];
   onClose: () => void;
-  onChangeEmail: (email: string) => void;
-  onChangeRole: (role: string, customRoleId?: string) => void;
-  onInvite: () => void;
-  onAdd: () => void;
+  onChangeMode: (mode: 'create' | 'invite') => void;
+  onChangeField: <K extends keyof InviteModalState>(
+    field: K,
+    value: InviteModalState[K],
+  ) => void;
+  onCreateUser: () => void;
+  onGenerateInvite: () => void;
   onCopyLink: () => void;
-  hasInvitePermission: boolean;
 }
 
 export default function InviteMemberModal({
   state,
-  customRoles = [],
   onClose,
-  onChangeEmail,
-  onChangeRole,
-  onInvite,
-  onAdd,
+  onChangeMode,
+  onChangeField,
+  onCreateUser,
+  onGenerateInvite,
   onCopyLink,
-  hasInvitePermission,
 }: InviteMemberModalProps) {
-  if (!state.isOpen) return null;
-
-  const currentSelectValue =
-    state.role === 'Custom' && state.customRoleId
-      ? `custom:${state.customRoleId}`
-      : state.role || 'OrgMember';
-
-  const handleSelectChange = (val: string) => {
-    if (val.startsWith('custom:')) {
-      const cId = val.split(':')[1];
-      onChangeRole('Custom', cId);
-    } else {
-      onChangeRole(val, undefined);
-    }
-  };
-
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto">
-      <div className="flex min-h-full items-end justify-center p-4 text-center sm:items-center sm:p-0">
-        <div className="fixed inset-0 bg-gray-100/80 transition-opacity" onClick={onClose} />
-        <div className="relative transform overflow-hidden rounded-xl bg-white border border-gray-200 text-left shadow-xl transition-all sm:my-8 sm:w-full sm:max-w-lg">
-          <div className="px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
-            <div className="sm:flex sm:items-start">
-              <div className="mx-auto flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full bg-primary/10 sm:mx-0 sm:h-10 sm:w-10">
-                <UserPlus className="h-6 w-6 text-primary" />
-              </div>
-              <div className="mt-3 text-center sm:mt-0 sm:ml-4 sm:text-left w-full">
-                <h3 className="text-lg font-semibold leading-6 text-slate-800">
-                  Invite Team Member
-                </h3>
-                <div className="mt-2">
-                  <p className="text-sm text-slate-500">
-                    Generate an invite link to add a new member to your organization.
-                  </p>
-                </div>
+    <Modal
+      isOpen={state.isOpen}
+      onClose={onClose}
+      title={state.mode === 'create' ? 'Create Member Account' : 'Generate Invite Link'}
+      maxWidth="sm:max-w-lg"
+    >
+      <div className="space-y-4">
+        <div className="flex rounded-xl bg-slate-100 p-1">
+          <button
+            type="button"
+            onClick={() => onChangeMode('create')}
+            className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
+              state.mode === 'create'
+                ? 'bg-white text-primary shadow-sm'
+                : 'text-slate-600 hover:text-slate-800'
+            }`}
+          >
+            <UserPlus className="w-3.5 h-3.5" />
+            Add User Directly
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeMode('invite')}
+            className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
+              state.mode === 'invite'
+                ? 'bg-white text-primary shadow-sm'
+                : 'text-slate-600 hover:text-slate-800'
+            }`}
+          >
+            <Link2 className="w-3.5 h-3.5" />
+            Invite Link
+          </button>
+        </div>
 
-                {state.inviteToken ? (
-                  <div className="mt-4 p-4 bg-gray-100 rounded-lg border border-gray-200">
-                    <div className="text-sm font-medium text-slate-600 mb-2">
-                      Invite Link Generated!
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        readOnly
-                        value={`${window.location.origin}/signup?invite=${state.inviteToken}`}
-                        className="input-field flex-1 text-xs"
-                      />
-                      <button
-                        type="button"
-                        onClick={onCopyLink}
-                        className={`px-3 py-2 transition-colors ${state.copied ? 'bg-emerald-500 text-white' : 'btn-primary'}`}
-                      >
-                        {state.copied ? (
-                          <Check className="w-4 h-4" />
-                        ) : (
-                          <ClipboardCopy className="w-4 h-4" />
-                        )}
-                      </button>
-                    </div>
-                    <div className="mt-3 text-xs text-slate-500">
-                      Share this link with the person you want to invite. The link expires in 7 days.
-                    </div>
-                  </div>
-                ) : (
-                  <div className="mt-4 space-y-4">
-                    <div>
-                      <label
-                        htmlFor="inviteEmail"
-                        className="block text-xs font-medium text-slate-500 uppercase tracking-wide mb-1"
-                      >
-                        Email Address
-                      </label>
-                      <div className="relative">
-                        <input
-                          type="email"
-                          id="inviteEmail"
-                          value={state.email}
-                          onChange={(e) => onChangeEmail(e.target.value)}
-                          className="input-field block w-full px-3 py-2 text-sm"
-                          placeholder="member@example.com"
-                        />
-                        {state.userLookup.loading && (
-                          <div className="absolute inset-y-0 right-0 pr-3 flex items-center">
-                            <div className="animate-spin h-4 w-4 border-2 border-primary border-t-transparent rounded-full"></div>
-                          </div>
-                        )}
-                      </div>
-                      {state.userLookup.found === true && state.userLookup.user && (
-                        <div className="mt-2 p-2 bg-emerald-500/10 border border-emerald-500/30 rounded-lg flex items-center gap-3">
-                          {state.userLookup.user.profileImageUrl ? (
-                            <img
-                              className="h-8 w-8 rounded-full"
-                              src={state.userLookup.user.profileImageUrl}
-                              alt=""
-                            />
-                          ) : (
-                            <div className="h-8 w-8 rounded-full bg-gray-200 flex items-center justify-center">
-                              <span className="text-xs font-bold text-slate-500">
-                                {state.userLookup.user.name?.charAt(0)?.toUpperCase() || '?'}
-                              </span>
-                            </div>
-                          )}
-                          <div className="flex-1 min-w-0">
-                            <div className="text-sm font-medium text-emerald-400">
-                              {state.userLookup.user.name}
-                            </div>
-                            <div className="text-xs text-slate-500">
-                              User found - can be added directly
-                            </div>
-                          </div>
-                          <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
-                        </div>
-                      )}
-                      {state.userLookup.found === false && (
-                        <div className="mt-2 p-2 bg-yellow-500/10 border border-yellow-500/30 rounded-lg flex items-center gap-2">
-                          <AlertTriangle className="w-4 h-4 text-yellow-400 shrink-0" />
-                          <span className="text-xs text-yellow-400">
-                            User not found - invite link will be generated
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                    <div>
-                      <label
-                        htmlFor="inviteRole"
-                        className="block text-xs font-medium text-slate-500 uppercase tracking-wide mb-1"
-                      >
-                        Assigned Role
-                      </label>
-                      <select
-                        id="inviteRole"
-                        value={currentSelectValue}
-                        onChange={(e) => handleSelectChange(e.target.value)}
-                        className="input-field block w-full px-3 py-2 text-sm"
-                      >
-                        <optgroup label="System Roles">
-                          <option value="OrgMember">Member</option>
-                          <option value="Manager">Manager</option>
-                          <option value="Viewer">Viewer</option>
-                          <option value="OrgAdmin">Owner / Admin</option>
-                        </optgroup>
-                        {customRoles.length > 0 && (
-                          <optgroup label="Custom Roles">
-                            {customRoles.map((c) => (
-                              <option key={c._id} value={`custom:${c._id}`}>
-                                {c.name} (Custom)
-                              </option>
-                            ))}
-                          </optgroup>
-                        )}
-                      </select>
-                    </div>
-                  </div>
-                )}
+        {state.error && <div className="alert-error text-xs">{state.error}</div>}
 
-                {state.error && <div className="mt-3 text-sm text-rose-400">{state.error}</div>}
+        {state.mode === 'create' ? (
+          <>
+            <div>
+              <label className="field-label mb-1">Full Name</label>
+              <div className="input-icon-wrapper">
+                <UserIcon className="input-icon w-4 h-4" />
+                <input
+                  type="text"
+                  value={state.name}
+                  onChange={(e) => onChangeField('name', e.target.value)}
+                  placeholder="e.g. Alex Morgan"
+                  className="input-field w-full"
+                  autoFocus
+                />
               </div>
             </div>
-          </div>
-          <div className="bg-white/50 px-4 py-3 sm:flex sm:flex-row-reverse sm:px-6 gap-2">
-            {state.inviteToken ? (
+
+            <div>
+              <label className="field-label mb-1">Email Address</label>
+              <div className="input-icon-wrapper">
+                <Mail className="input-icon w-4 h-4" />
+                <input
+                  type="email"
+                  value={state.email}
+                  onChange={(e) => onChangeField('email', e.target.value)}
+                  placeholder="alex@company.com"
+                  className="input-field w-full"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="field-label mb-1">Password</label>
+                <div className="input-icon-wrapper">
+                  <Lock className="input-icon w-4 h-4" />
+                  <input
+                    type="password"
+                    value={state.password}
+                    onChange={(e) => onChangeField('password', e.target.value)}
+                    placeholder="Min 6 characters"
+                    className="input-field w-full"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="field-label mb-1">Weekly Capacity (hrs)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={168}
+                  value={state.weeklyCapacityHours}
+                  onChange={(e) =>
+                    onChangeField(
+                      'weeklyCapacityHours',
+                      Math.max(1, Number(e.target.value) || 40),
+                    )
+                  }
+                  className="input-field w-full"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="field-label mb-1">Role</label>
+              <select
+                value={state.role}
+                onChange={(e) => onChangeField('role', e.target.value as UserRole)}
+                className="select-field w-full"
+              >
+                <option value="Member">Member — Execute assigned tasks & schedules</option>
+                <option value="Admin">Admin — Full project & workspace control</option>
+              </select>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button type="button" onClick={onClose} className="btn-secondary text-xs">
+                Cancel
+              </button>
               <button
                 type="button"
-                onClick={onClose}
-                className="btn-primary w-full sm:w-auto"
+                onClick={onCreateUser}
+                disabled={
+                  state.loading ||
+                  !state.name.trim() ||
+                  !state.email.trim() ||
+                  state.password.length < 6
+                }
+                className="btn-primary text-xs"
               >
+                {state.loading ? 'Creating...' : 'Create User'}
+              </button>
+            </div>
+          </>
+        ) : state.inviteUrl ? (
+          <div className="space-y-4">
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start gap-2.5 text-emerald-700 text-xs">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <div>
+                <span className="font-bold">Invite link ready!</span>
+                <p className="mt-0.5 text-emerald-700">
+                  Share this link so your teammate can register with the{' '}
+                  <strong>{state.role}</strong> role.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                readOnly
+                value={state.inviteUrl}
+                className="input-field flex-1 text-xs font-mono bg-slate-50"
+              />
+              <button
+                type="button"
+                onClick={onCopyLink}
+                className="btn-secondary text-xs shrink-0"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                {state.copied ? 'Copied!' : 'Copy'}
+              </button>
+            </div>
+            <div className="flex justify-end pt-2 border-t border-slate-100">
+              <button type="button" onClick={onClose} className="btn-primary text-xs">
                 Done
               </button>
-            ) : (
-              <>
-                {state.mode === 'add' && state.userLookup.user ? (
-                  <button
-                    type="button"
-                    onClick={onAdd}
-                    disabled={state.loading || !hasInvitePermission}
-                    className="btn-primary w-full sm:w-auto disabled:opacity-50"
-                  >
-                    {state.loading ? 'Adding...' : `Add ${state.userLookup.user.name}`}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={onInvite}
-                    disabled={state.loading || !state.email || !hasInvitePermission}
-                    className="btn-primary w-full sm:w-auto disabled:opacity-50"
-                  >
-                    {state.loading ? 'Generating...' : 'Generate Invite Link'}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="btn-ghost w-full sm:w-auto mt-3 sm:mt-0"
-                >
-                  Cancel
-                </button>
-              </>
-            )}
+            </div>
           </div>
-        </div>
+        ) : (
+          <>
+            <div>
+              <label className="field-label mb-1">
+                Email Address <span className="text-slate-400 font-normal">(Optional)</span>
+              </label>
+              <div className="input-icon-wrapper">
+                <Mail className="input-icon w-4 h-4" />
+                <input
+                  type="email"
+                  value={state.email}
+                  onChange={(e) => onChangeField('email', e.target.value)}
+                  placeholder="teammate@company.com (optional)"
+                  className="input-field w-full"
+                />
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1">
+                Leave empty to generate a single-use shareable signup link, or enter an email to bind the invite.
+              </p>
+            </div>
+
+            <div>
+              <label className="field-label mb-1">Role for Invited User</label>
+              <select
+                value={state.role}
+                onChange={(e) => onChangeField('role', e.target.value as UserRole)}
+                className="select-field w-full"
+              >
+                <option value="Member">Member — Execute assigned tasks & schedules</option>
+                <option value="Admin">Admin — Full project & workspace control</option>
+              </select>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button type="button" onClick={onClose} className="btn-secondary text-xs">
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={onGenerateInvite}
+                disabled={state.loading}
+                className="btn-primary text-xs"
+              >
+                {state.loading ? 'Generating...' : 'Generate Invite Link'}
+              </button>
+            </div>
+          </>
+        )}
       </div>
-    </div>
+    </Modal>
   );
 }

@@ -1,12 +1,26 @@
 import Modal from '../common/Modal';
 import { BarChart3, CheckCircle2, AlertCircle, Users, Activity } from 'lucide-react';
-import RecentTaskActivityTree from './RecentTaskActivityTree';
+import RecentTaskActivityTree, { type TaskActivityItem } from './RecentTaskActivityTree';
+
+export interface TeamDashboardData {
+  team?: {
+    name?: string;
+    memberCount?: number;
+  };
+  statistics?: {
+    totalTasks?: number;
+    overdueTasks?: number;
+    completedLast30Days?: number;
+    byStatus?: Record<string, number>;
+  };
+  recentTasks?: TaskActivityItem[];
+}
 
 interface TeamDashboardModalProps {
   isOpen: boolean;
   onClose: () => void;
   loading: boolean;
-  dashboardData: any | null;
+  dashboardData: TeamDashboardData | null;
   error: string;
 }
 
@@ -26,7 +40,6 @@ export default function TeamDashboardModal({
           ? `${dashboardData.team.name} Productivity Dashboard`
           : 'Team Dashboard'
       }
-      subtitle="Real-time performance analytics, task status, priority breakdown, and recent activity"
       maxWidth="sm:max-w-3xl"
       footer={
         <button onClick={onClose} className="btn-primary text-xs">
@@ -44,7 +57,7 @@ export default function TeamDashboardModal({
         <div className="space-y-6">
           {/* Executive Stat Cards */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            <div className="bg-gradient-to-br from-slate-50 to-slate-100/80 border border-slate-200/80 rounded-xl p-2.5 sm:p-3 text-center shadow-2xs">
+            <div className="bg-gradient-to-br from-slate-50 to-slate-100/80 border border-slate-200/80 rounded-xl p-2.5 sm:p-3 text-center shadow-sm">
               <div className="p-1 rounded-lg bg-slate-200/60 text-slate-700 w-fit mx-auto mb-1">
                 <BarChart3 className="w-3.5 h-3.5" />
               </div>
@@ -56,7 +69,7 @@ export default function TeamDashboardModal({
               </div>
             </div>
 
-            <div className="bg-gradient-to-br from-rose-50 to-rose-100/80 border border-rose-200/80 rounded-xl p-2.5 sm:p-3 text-center shadow-2xs">
+            <div className="bg-gradient-to-br from-rose-50 to-rose-100/80 border border-rose-200/80 rounded-xl p-2.5 sm:p-3 text-center shadow-sm">
               <div className="p-1 rounded-lg bg-rose-200/60 text-rose-700 w-fit mx-auto mb-1">
                 <AlertCircle className="w-3.5 h-3.5" />
               </div>
@@ -68,7 +81,7 @@ export default function TeamDashboardModal({
               </div>
             </div>
 
-            <div className="bg-gradient-to-br from-emerald-50 to-emerald-100/80 border border-emerald-200/80 rounded-xl p-2.5 sm:p-3 text-center shadow-2xs">
+            <div className="bg-gradient-to-br from-emerald-50 to-emerald-100/80 border border-emerald-200/80 rounded-xl p-2.5 sm:p-3 text-center shadow-sm">
               <div className="p-1 rounded-lg bg-emerald-200/60 text-emerald-700 w-fit mx-auto mb-1">
                 <CheckCircle2 className="w-3.5 h-3.5" />
               </div>
@@ -80,7 +93,7 @@ export default function TeamDashboardModal({
               </div>
             </div>
 
-            <div className="bg-gradient-to-br from-sky-50 to-sky-100/80 border border-sky-200/80 rounded-xl p-2.5 sm:p-3 text-center shadow-2xs">
+            <div className="bg-gradient-to-br from-sky-50 to-sky-100/80 border border-sky-200/80 rounded-xl p-2.5 sm:p-3 text-center shadow-sm">
               <div className="p-1 rounded-lg bg-sky-200/60 text-sky-700 w-fit mx-auto mb-1">
                 <Users className="w-3.5 h-3.5" />
               </div>
@@ -94,7 +107,7 @@ export default function TeamDashboardModal({
           </div>
 
           {/* Status Breakdown */}
-          <div className="border border-slate-200/80 rounded-2xl p-4 bg-white/90 shadow-2xs">
+          <div className="border border-slate-200/80 rounded-2xl p-4 bg-white/90 shadow-sm">
             <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3.5 flex items-center gap-2">
               <Activity className="w-4 h-4 text-primary" />
               Task Status Distribution

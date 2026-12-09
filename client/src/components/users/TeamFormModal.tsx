@@ -12,7 +12,7 @@ interface TeamFormModalProps {
   leadId: string;
   memberIds: string[];
   parentTeamId: string;
-  onChangeField: (field: string, value: any) => void;
+  onChangeField: (field: string, value: string | string[]) => void;
   onSave: () => void;
   saving: boolean;
   error: string;
@@ -63,11 +63,6 @@ export default function TeamFormModal({
       isOpen={isOpen}
       onClose={onClose}
       title={mode === 'create' ? 'Create New Team' : 'Edit Team Details'}
-      subtitle={
-        mode === 'create'
-          ? 'Configure department structure, assigned lead, and team members'
-          : 'Update team name, parent relationship, lead, and team members'
-      }
       maxWidth="sm:max-w-xl"
       footer={
         <>
@@ -175,7 +170,7 @@ export default function TeamFormModal({
                 value={memberSearchQuery}
                 onChange={(e) => setMemberSearchQuery(e.target.value)}
                 placeholder="Filter members..."
-                className="w-full pl-9 pr-8 py-1.5 bg-slate-50 border border-slate-200/80 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500/40 transition-all shadow-2xs"
+                className="w-full pl-9 pr-8 py-1.5 bg-slate-50 border border-slate-200/80 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all shadow-sm"
               />
               {memberSearchQuery && (
                 <button
@@ -196,8 +191,8 @@ export default function TeamFormModal({
               return (
                 <label
                   key={u._id}
-                  className={`flex items-center justify-between p-2 rounded-lg transition-colors cursor-pointer ${
-                    isSelected ? 'bg-white shadow-2xs border border-slate-200/80' : 'hover:bg-white'
+                  className={`flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg transition-colors cursor-pointer ${
+                    isSelected ? 'bg-white shadow-sm border border-slate-200/80' : 'hover:bg-white'
                   }`}
                 >
                   <div className="flex items-center gap-2.5">

@@ -44,35 +44,42 @@ interface GroupedTaskNode {
   subtasks: TaskActivityItem[];
 }
 
-function extractIdString(val: any): string | null {
+function extractIdString(val: unknown): string | null {
   if (!val) return null;
   if (typeof val === 'string') {
     const trimmed = val.trim();
     return trimmed && trimmed !== '[object Object]' ? trimmed : null;
   }
   if (typeof val === 'object' && val !== null) {
-    if (val.$oid && typeof val.$oid === 'string') {
-      return val.$oid.trim();
+    const obj = val as Record<string, unknown>;
+    if (obj.$oid && typeof obj.$oid === 'string') {
+      return obj.$oid.trim();
     }
-    if (val._id) {
-      return extractIdString(val._id);
+    if (obj._id) {
+      return extractIdString(obj._id);
     }
-    if (val.id) {
-      return extractIdString(val.id);
+    if (obj.id) {
+      return extractIdString(obj.id);
     }
-    if (typeof val.toString === 'function') {
-      const str = val.toString().trim();
+    if (typeof (val as { toString?: () => string }).toString === 'function') {
+      const str = String(val).trim();
       return str && str !== '[object Object]' ? str : null;
     }
   }
   return null;
 }
 
-function getTaskParentId(t: any): string | null {
+type TaskActivityLike = TaskActivityItem & {
+  id?: string;
+  parentId?: unknown;
+  parent?: unknown;
+};
+
+function getTaskParentId(t: TaskActivityLike): string | null {
   return extractIdString(t.parentTaskId || t.parentId || t.parent);
 }
 
-function getTaskId(t: any): string {
+function getTaskId(t: TaskActivityLike): string {
   return extractIdString(t._id || t.id) || String(t._id || t.id || '');
 }
 
@@ -178,11 +185,11 @@ export default function RecentTaskActivityTree({
             return (
               <div
                 key={parent._id}
-                className="rounded-xl border border-slate-200/80 bg-slate-50/50 overflow-hidden shadow-2xs transition-all"
+                className="rounded-xl border border-slate-200/80 bg-slate-50/50 overflow-hidden shadow-sm transition-all"
               >
                 {/* Parent Task Header Row (Top Level) */}
-                <div className="flex items-center justify-between p-2.5 bg-white border-b border-slate-100 hover:bg-slate-50/80 transition-colors">
-                  <div className="flex items-center gap-2 min-w-0">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 bg-white border-b border-slate-100 hover:bg-slate-50/80 transition-colors">
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
                     {/* Expand / Collapse Button if task has subtasks */}
                     {hasSubtasks ? (
                       <button
@@ -214,12 +221,12 @@ export default function RecentTaskActivityTree({
                     {parent._id && /^[0-9a-fA-F]{24}$/.test(parent._id) ? (
                       <Link
                         to={`/tasks/${parent._id}`}
-                        className="font-bold text-xs text-slate-800 hover:text-primary transition-colors truncate max-w-[260px]"
+                        className="font-bold text-xs text-slate-800 hover:text-primary transition-colors truncate"
                       >
                         {parent.title}
                       </Link>
                     ) : (
-                      <span className="font-bold text-xs text-slate-800 truncate max-w-[260px]">
+                      <span className="font-bold text-xs text-slate-800 truncate">
                         {parent.title}
                       </span>
                     )}
@@ -237,13 +244,13 @@ export default function RecentTaskActivityTree({
                     )}
 
                     {parent.isVirtualParent && (
-                      <span className="px-1.5 py-0.2 rounded text-[9px] font-extrabold bg-indigo-50 text-indigo-600 border border-indigo-200/60 uppercase tracking-wider shrink-0">
+                      <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-primary-light text-primary border border-primary/20 uppercase tracking-wider shrink-0">
                         Parent Task
                       </span>
                     )}
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0 pl-7 sm:pl-0">
                     {parent.priority && (
                       <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-gray-100 text-slate-700">
                         {parent.priority}
@@ -255,12 +262,12 @@ export default function RecentTaskActivityTree({
                       </span>
                     )}
                     {showAssignee && parent.assignedTo?.name && (
-                      <span className="text-[10px] text-slate-400 hidden sm:inline font-medium">
+                      <span className="text-[10px] text-slate-500 hidden sm:inline font-medium">
                         {parent.assignedTo.name}
                       </span>
                     )}
                     {parent.projectId?.name && (
-                      <span className="text-[10px] text-slate-400 hidden sm:inline font-medium">
+                      <span className="text-[10px] text-slate-500 hidden sm:inline font-medium">
                         {parent.projectId.name}
                       </span>
                     )}
@@ -269,20 +276,17 @@ export default function RecentTaskActivityTree({
 
                 {/* Nested Child Subtasks (Indented under parent task) */}
                 {hasSubtasks && isExpanded && (
-                  <div className="bg-slate-50/60 p-2.5 pl-6 ml-6 border-l-2 border-indigo-400/40 space-y-2 my-1.5 rounded-r-xl">
+                  <div className="bg-slate-50/60 p-2 sm:p-2.5 pl-3 sm:pl-6 ml-2 sm:ml-6 border-l-2 border-primary/35 space-y-2 my-1.5 rounded-r-xl">
                     {subtasks.map((st) => {
                       const stParentId = getTaskParentId(st) || parent._id;
                       const hasValidParent = stParentId && /^[0-9a-fA-F]{24}$/.test(stParentId);
                       return (
                         <div
                           key={st._id}
-                          className="flex items-center justify-between p-2 rounded-lg bg-white border border-slate-200/80 text-xs hover:border-primary/50 hover:shadow-sm transition-all"
+                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2 rounded-lg bg-white border border-slate-200/80 text-xs hover:border-primary/50 hover:shadow-sm transition-all"
                         >
-                          <div className="flex items-center gap-2 min-w-0 pl-0.5">
-                            <CornerDownRight className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-                            {/* <span className="px-1.5 py-0.2 rounded text-[9px] font-extrabold bg-indigo-50 text-indigo-700 border border-indigo-200/80 uppercase tracking-wider shrink-0">
-                              Subtask
-                            </span> */}
+                          <div className="flex items-center gap-2 min-w-0 flex-1 pl-0.5">
+                            <CornerDownRight className="w-3.5 h-3.5 text-primary shrink-0" />
 
                             <div
                               className={`w-1.5 h-1.5 rounded-full shrink-0 ${
@@ -296,7 +300,7 @@ export default function RecentTaskActivityTree({
                             <button
                               type="button"
                               onClick={() => setActiveSubtaskId(st._id)}
-                              className="font-semibold text-xs text-slate-800 hover:text-primary transition-colors truncate max-w-[240px] text-left cursor-pointer"
+                              className="font-semibold text-xs text-slate-800 hover:text-primary transition-colors truncate text-left cursor-pointer"
                               title="Click to view subtask details"
                             >
                               {st.title}
@@ -312,7 +316,7 @@ export default function RecentTaskActivityTree({
                             )}
                           </div>
 
-                          <div className="flex items-center gap-2 shrink-0">
+                          <div className="flex flex-wrap items-center gap-2 shrink-0 pl-5 sm:pl-0">
                             {st.priority && (
                               <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-gray-100 text-slate-700">
                                 {st.priority}

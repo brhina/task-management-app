@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Users, UsersRound, Crown, Folder, CheckCircle2, Shield, TrendingUp, BarChart2, MoreVertical, LayoutGrid, List } from 'lucide-react';
 import FilterToolbar from '../common/FilterToolbar';
@@ -7,21 +7,31 @@ import AdvancedTable, { RowActions, type Column, type ActionItem } from '../comm
 import type { UserWithTaskCounts, Team } from './UserTeamsModal';
 import type { Task, Project } from '../../types';
 
-import type { CustomRoleOption } from './ChangeRoleModal';
-
 interface MembersTabProps {
   users: UserWithTaskCounts[];
   teams: Team[];
   tasks: Task[];
   projects: Project[];
   loading: boolean;
-  hasPermission: (perm: string) => boolean;
-  customRoles?: CustomRoleOption[];
+  isAdmin: boolean;
+  currentUserId?: string;
   onOpenUserTeamsModal: (user: UserWithTaskCounts) => void;
   onOpenChangeRoleModal?: (user: UserWithTaskCounts) => void;
   onDeleteUser: (userId: string) => void;
   searchTerm?: string;
   onSearchChange?: (val: string) => void;
+}
+
+function getRoleBadgeMeta(role: string) {
+  return role === 'Admin'
+    ? {
+        label: 'Admin',
+        cls: 'bg-purple-500/10 text-purple-600 border-purple-500/30',
+      }
+    : {
+        label: 'Member',
+        cls: 'bg-sky-500/10 text-sky-600 border-sky-500/30',
+      };
 }
 
 export default function MembersTab({
@@ -30,13 +40,11 @@ export default function MembersTab({
   tasks,
   projects,
   loading,
-  hasPermission,
-  customRoles = [],
+  isAdmin,
+  currentUserId,
   onOpenUserTeamsModal,
   onOpenChangeRoleModal,
   onDeleteUser,
-  searchTerm: propSearchTerm,
-  onSearchChange,
 }: MembersTabProps) {
   const navigate = useNavigate();
   const [searchTerm, setSearchTerm] = useState('');
@@ -93,11 +101,13 @@ export default function MembersTab({
     return Math.round(((u.completedTasks || 0) / total) * 100);
   };
 
-  const getUserTeams = (userId: string) => {
-    return teams.filter((t) =>
-      (t.memberIds || []).some((m) => (typeof m === 'string' ? m === userId : m._id === userId))
-    );
-  };
+  const getUserTeams = useCallback(
+    (userId: string) =>
+      teams.filter((t) =>
+        (t.memberIds || []).some((m) => (typeof m === 'string' ? m === userId : m._id === userId))
+      ),
+    [teams]
+  );
 
   const getUserLeadTeams = (userId: string) => {
     return teams.filter((t) => {
@@ -106,17 +116,20 @@ export default function MembersTab({
     });
   };
 
-  const getUserProjects = (userId: string) => {
-    const projectIds = new Set<string>();
-    tasks.forEach((t) => {
-      const assigneeId = typeof t.assignedTo === 'string' ? t.assignedTo : t.assignedTo?._id;
-      if (assigneeId === userId && t.projectId) {
-        const pid = typeof t.projectId === 'string' ? t.projectId : t.projectId?._id;
-        if (pid) projectIds.add(pid);
-      }
-    });
-    return projects.filter((p) => projectIds.has(p._id));
-  };
+  const getUserProjects = useCallback(
+    (userId: string) => {
+      const projectIds = new Set<string>();
+      tasks.forEach((t) => {
+        const assigneeId = typeof t.assignedTo === 'string' ? t.assignedTo : t.assignedTo?._id;
+        if (assigneeId === userId && t.projectId) {
+          const pid = typeof t.projectId === 'string' ? t.projectId : t.projectId?._id;
+          if (pid) projectIds.add(pid);
+        }
+      });
+      return projects.filter((p) => projectIds.has(p._id));
+    },
+    [tasks, projects]
+  );
 
   const filteredUsers = useMemo(() => {
     return users.filter((u) => {
@@ -144,7 +157,7 @@ export default function MembersTab({
 
       return matchesSearch && matchesRole && matchesTeam && matchesWorkload && matchesProject;
     });
-  }, [users, searchTerm, roleFilter, teamFilter, workloadFilter, projectFilter, tasks, projects, teams]);
+  }, [users, searchTerm, roleFilter, teamFilter, workloadFilter, projectFilter, getUserTeams, getUserProjects]);
 
   const projectsWithMembers = useMemo(() => {
     const map: Record<string, Set<string>> = {};
@@ -174,8 +187,8 @@ export default function MembersTab({
             onChange: setRoleFilter,
             options: [
               { value: '', label: 'All Roles' },
-              { value: 'OrgAdmin', label: 'Owner' },
-              { value: 'OrgMember', label: 'Member' },
+              { value: 'Admin', label: 'Admin' },
+              { value: 'Member', label: 'Member' },
             ],
           },
           {
@@ -286,27 +299,16 @@ export default function MembersTab({
                         </h4>
                         <p className="text-xs text-slate-400 truncate mt-0.5">{u.email}</p>
                         <div className="flex items-center gap-1.5 mt-1.5">
-                          <span
-                            className={`inline-flex px-2 py-0.5 text-[10px] font-bold rounded-full border ${
-                              u.role === 'OrgAdmin' || u.role === 'Owner'
-                                ? 'bg-purple-500/10 text-purple-600 border-purple-500/30'
-                                : u.role === 'Manager'
-                                ? 'bg-indigo-500/10 text-indigo-600 border-indigo-500/30'
-                                : u.role === 'Viewer'
-                                ? 'bg-slate-500/10 text-slate-600 border-slate-500/30'
-                                : u.role === 'Custom'
-                                ? 'bg-amber-500/10 text-amber-600 border-amber-500/30'
-                                : 'bg-sky-500/10 text-sky-600 border-sky-500/30'
-                            }`}
-                          >
-                            {u.role === 'OrgAdmin' || u.role === 'Owner'
-                              ? 'Owner'
-                              : u.role === 'OrgMember'
-                              ? 'Member'
-                              : u.role === 'Custom'
-                              ? customRoles.find((c) => c._id === u.customRoleId)?.name || u.customRoleName || 'Custom'
-                              : u.role}
-                          </span>
+                          {(() => {
+                            const badge = getRoleBadgeMeta(u.role);
+                            return (
+                              <span
+                                className={`inline-flex px-2 py-0.5 text-[10px] font-bold rounded-full border ${badge.cls}`}
+                              >
+                                {badge.label}
+                              </span>
+                            );
+                          })()}
                           <span
                             className={`inline-flex px-2 py-0.5 text-[10px] font-bold rounded-full border ${wl.bg} ${wl.color}`}
                           >
@@ -321,7 +323,7 @@ export default function MembersTab({
                   <div className="mb-3.5 p-3 rounded-xl bg-slate-50/70 border border-slate-100">
                     <div className="text-[10px] uppercase font-bold tracking-wider text-slate-400 mb-1.5 flex items-center justify-between">
                       <span>Teams & Departments</span>
-                      {hasPermission('team:manage') && (
+                      {isAdmin && (
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
@@ -340,7 +342,7 @@ export default function MembersTab({
                         {uLeadTeams.map((t) => (
                           <span
                             key={`lead-${t._id}`}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-lg bg-amber-500/10 text-amber-600 border border-amber-500/30 shadow-2xs"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-lg bg-amber-500/10 text-amber-600 border border-amber-500/30 shadow-sm"
                             title={`Team Lead of ${t.name}`}
                           >
                             <Crown className="w-3 h-3 text-amber-500" />
@@ -352,7 +354,7 @@ export default function MembersTab({
                           .map((t) => (
                             <span
                               key={t._id}
-                              className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium rounded-lg bg-white text-slate-700 border border-slate-200/80 shadow-2xs"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium rounded-lg bg-white text-slate-700 border border-slate-200/80 shadow-sm"
                             >
                               <UsersRound className="w-3 h-3 text-slate-400" />
                               {t.name}
@@ -418,7 +420,7 @@ export default function MembersTab({
                 </div>
 
                 {/* Card Footer Actions */}
-                <div className="flex items-center justify-between pt-3.5 mt-3 border-t border-slate-100">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-3.5 mt-3 border-t border-slate-100">
                   <span className="text-[10px] text-slate-400 font-medium">
                     Joined{' '}
                     {new Date(u.createdAt || '').toLocaleDateString('en-US', {
@@ -426,19 +428,19 @@ export default function MembersTab({
                       year: 'numeric',
                     })}
                   </span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2.5">
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
                         navigate(`/users/${u._id}/performance`);
                       }}
-                      className="text-xs font-bold text-indigo-600 hover:text-indigo-700 hover:underline transition-colors flex items-center gap-1"
+                      className="text-xs font-bold text-primary hover:text-primary-hover hover:underline transition-colors flex items-center gap-1"
                       title="View Member Performance Analytics"
                     >
                       <TrendingUp className="w-3.5 h-3.5" />
                       Performance
                     </button>
-                    {hasPermission('member:manage') && (
+                    {isAdmin && (
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
@@ -450,7 +452,7 @@ export default function MembersTab({
                         Role
                       </button>
                     )}
-                    {hasPermission('team:manage') && (
+                    {isAdmin && (
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
@@ -461,9 +463,7 @@ export default function MembersTab({
                         Teams
                       </button>
                     )}
-                    {hasPermission('member:manage') &&
-                      (u.role as string) !== 'OrgAdmin' &&
-                      (u.role as string) !== 'Owner' && (
+                    {isAdmin && u._id !== currentUserId && (
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
@@ -503,27 +503,16 @@ export default function MembersTab({
                   <div>
                     <div className="text-sm font-semibold text-slate-800 flex items-center gap-1.5">
                       <span>{u.name}</span>
-                      <span
-                        className={`inline-flex px-1.5 py-0.2 text-[9px] font-bold rounded-full border ${
-                          u.role === 'OrgAdmin' || u.role === 'Owner'
-                            ? 'bg-purple-500/10 text-purple-600 border-purple-500/30'
-                            : u.role === 'Manager'
-                            ? 'bg-indigo-500/10 text-indigo-600 border-indigo-500/30'
-                            : u.role === 'Viewer'
-                            ? 'bg-slate-500/10 text-slate-600 border-slate-500/30'
-                            : u.role === 'Custom'
-                            ? 'bg-amber-500/10 text-amber-600 border-amber-500/30'
-                            : 'bg-sky-500/10 text-sky-600 border-sky-500/30'
-                        }`}
-                      >
-                        {u.role === 'OrgAdmin' || u.role === 'Owner'
-                          ? 'Owner'
-                          : u.role === 'OrgMember'
-                          ? 'Member'
-                          : u.role === 'Custom'
-                          ? customRoles.find((c) => c._id === u.customRoleId)?.name || u.customRoleName || 'Custom'
-                          : u.role}
-                      </span>
+                      {(() => {
+                        const badge = getRoleBadgeMeta(u.role);
+                        return (
+                          <span
+                            className={`inline-flex px-1.5 py-0.5 text-[9px] font-bold rounded-full border ${badge.cls}`}
+                          >
+                            {badge.label}
+                          </span>
+                        );
+                      })()}
                     </div>
                     <div className="text-xs text-slate-400">{u.email}</div>
                   </div>
@@ -618,28 +607,22 @@ export default function MembersTab({
               className: 'w-[50px]',
               render: (u) => {
                 const items: ActionItem[] = [];
-                if (hasPermission('member:manage')) {
+                if (isAdmin) {
                   items.push({
                     label: 'Change Role',
                     onClick: () => onOpenChangeRoleModal?.(u),
                   });
-                }
-                if (hasPermission('team:manage')) {
                   items.push({
                     label: 'Manage Teams',
                     onClick: () => onOpenUserTeamsModal(u),
                   });
-                }
-                if (
-                  hasPermission('member:manage') &&
-                  (u.role as string) !== 'OrgAdmin' &&
-                  (u.role as string) !== 'Owner'
-                ) {
-                  items.push({
-                    label: 'Remove Member',
-                    onClick: () => onDeleteUser(u._id),
-                    className: 'text-rose-500',
-                  });
+                  if (u._id !== currentUserId) {
+                    items.push({
+                      label: 'Remove Member',
+                      onClick: () => onDeleteUser(u._id),
+                      className: 'text-rose-500',
+                    });
+                  }
                 }
                 if (items.length === 0) return null;
                 return <RowActions items={items} />;

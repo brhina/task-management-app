@@ -8,7 +8,7 @@ import type { Team } from './UserTeamsModal';
 interface TeamsTabProps {
   teams: Team[];
   loading: boolean;
-  hasPermission: (perm: string) => boolean;
+  isAdmin: boolean;
   onOpenCreateTeam: () => void;
   onOpenEditTeam: (team: Team) => void;
   onDeleteTeam: (teamId: string, teamName: string) => void;
@@ -18,7 +18,7 @@ interface TeamsTabProps {
 export default function TeamsTab({
   teams,
   loading,
-  hasPermission,
+  isAdmin,
   onOpenCreateTeam,
   onOpenEditTeam,
   onDeleteTeam,
@@ -76,6 +76,16 @@ export default function TeamsTab({
               ? 'Organize members into structured teams and department units.'
               : 'Try searching for a different team name or lead.'}
           </p>
+          {teams.length === 0 && isAdmin && (
+            <button
+              type="button"
+              onClick={onOpenCreateTeam}
+              className="btn-primary text-xs px-3 py-1.5 inline-flex items-center gap-1.5 mt-4"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Create Team
+            </button>
+          )}
         </div>
       ) : teamViewMode === 'grid' ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -88,20 +98,20 @@ export default function TeamsTab({
             return (
               <div
                 key={t._id}
-                className="card group relative hover:shadow-md hover:border-primary/40 transition-all flex flex-col justify-between overflow-hidden"
+                className="card p-0 group relative hover:shadow-md hover:border-primary/40 transition-all flex flex-col justify-between overflow-hidden"
               >
                 {/* Top Gradient Banner Accent */}
-                <div className="h-1.5 w-full bg-gradient-to-r from-primary via-indigo-500 to-violet-500" />
+                <div className="h-1.5 w-full bg-gradient-to-r from-primary via-sky-500 to-emerald-500" />
 
-                <div className="p-5">
+                <div className="p-4 sm:p-5">
                   {/* Title & Parent Badge */}
                   <div className="flex items-start justify-between gap-2 mb-3">
-                    <div className="flex items-center gap-3">
-                      <div className="p-2.5 rounded-2xl bg-primary/10 text-primary border border-primary/20 shadow-2xs">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="p-2.5 rounded-2xl bg-primary/10 text-primary border border-primary/20 shadow-sm shrink-0">
                         <UsersRound className="w-5 h-5" />
                       </div>
-                      <div>
-                        <h3 className="font-extrabold text-slate-800 text-base group-hover:text-primary transition-colors">
+                      <div className="min-w-0">
+                        <h3 className="font-extrabold text-slate-800 text-base group-hover:text-primary transition-colors truncate">
                           {t.name}
                         </h3>
                         {parentName && (
@@ -123,24 +133,24 @@ export default function TeamsTab({
                   )}
 
                   {/* Team Lead Spotlight Box */}
-                  <div className="mb-4 p-3 rounded-xl bg-gradient-to-r from-amber-500/5 to-amber-500/10 border border-amber-500/20 flex items-center justify-between shadow-2xs">
-                    <div className="text-[11px] font-bold text-amber-700 flex items-center gap-1.5">
+                  <div className="mb-4 p-3 rounded-xl bg-gradient-to-r from-amber-500/5 to-amber-500/10 border border-amber-500/20 flex flex-wrap items-center justify-between gap-2 shadow-sm">
+                    <div className="text-[11px] font-bold text-amber-700 flex items-center gap-1.5 shrink-0">
                       <Crown className="w-4 h-4 text-amber-500" />
                       <span>Team Lead</span>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
                       {leadAvatar ? (
                         <img
-                          className="w-6 h-6 rounded-full object-cover ring-2 ring-white shadow-2xs"
+                          className="w-6 h-6 rounded-full object-cover ring-2 ring-white shadow-sm shrink-0"
                           src={leadAvatar}
                           alt=""
                         />
                       ) : (
-                        <div className="w-6 h-6 rounded-full bg-amber-500/20 text-amber-600 flex items-center justify-center font-extrabold text-[10px] ring-2 ring-white">
+                        <div className="w-6 h-6 rounded-full bg-amber-500/20 text-amber-600 flex items-center justify-center font-extrabold text-[10px] ring-2 ring-white shrink-0">
                           {leadName?.charAt(0) || '?'}
                         </div>
                       )}
-                      <span className="text-xs font-bold text-slate-800">{leadName}</span>
+                      <span className="text-xs font-bold text-slate-800 truncate">{leadName}</span>
                     </div>
                   </div>
 
@@ -159,7 +169,7 @@ export default function TeamsTab({
                         return mAvatar ? (
                           <img
                             key={idx}
-                            className="inline-block h-8 w-8 rounded-full ring-2 ring-white object-cover shadow-2xs"
+                            className="inline-block h-8 w-8 rounded-full ring-2 ring-white object-cover shadow-sm"
                             src={mAvatar}
                             title={mName}
                             alt={mName}
@@ -167,7 +177,7 @@ export default function TeamsTab({
                         ) : (
                           <div
                             key={idx}
-                            className="inline-block h-8 w-8 rounded-full bg-slate-200 ring-2 ring-white flex items-center justify-center text-[10px] font-extrabold text-slate-600 shadow-2xs"
+                            className="inline-block h-8 w-8 rounded-full bg-slate-200 ring-2 ring-white flex items-center justify-center text-[10px] font-extrabold text-slate-600 shadow-sm"
                             title={mName}
                           >
                             {mName.charAt(0)}
@@ -175,7 +185,7 @@ export default function TeamsTab({
                         );
                       })}
                       {memberCount > 5 && (
-                        <div className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 ring-2 ring-white text-[10px] font-bold text-slate-600 shadow-2xs">
+                        <div className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 ring-2 ring-white text-[10px] font-bold text-slate-600 shadow-sm">
                           +{memberCount - 5}
                         </div>
                       )}
@@ -187,7 +197,7 @@ export default function TeamsTab({
                 </div>
 
                 {/* Card Footer Actions */}
-                <div className="px-5 py-3.5 bg-slate-50/70 border-t border-slate-100 flex items-center justify-between">
+                <div className="px-4 sm:px-5 py-3 bg-slate-50/70 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
                   <button
                     onClick={() => onOpenTeamDashboard(t)}
                     className="btn-ghost text-xs font-semibold py-1.5 px-3 flex items-center gap-1.5 text-primary hover:bg-primary/10 rounded-xl transition-all"
@@ -196,11 +206,11 @@ export default function TeamsTab({
                     <span>Dashboard</span>
                   </button>
                   <div className="flex items-center gap-1">
-                    {hasPermission('team:manage') && (
+                    {isAdmin && (
                       <>
                         <button
                           onClick={() => onOpenEditTeam(t)}
-                          className="p-2 text-slate-400 hover:text-slate-800 hover:bg-white rounded-xl transition-colors shadow-2xs border border-transparent hover:border-slate-200/60"
+                          className="p-2 text-slate-400 hover:text-slate-800 hover:bg-white rounded-xl transition-colors shadow-sm border border-transparent hover:border-slate-200/60"
                           title="Edit Team"
                         >
                           <Pencil className="w-4 h-4" />
@@ -283,7 +293,7 @@ export default function TeamsTab({
                 const items: ActionItem[] = [
                   { label: 'Dashboard', onClick: () => onOpenTeamDashboard(t) },
                 ];
-                if (hasPermission('team:manage')) {
+                if (isAdmin) {
                   items.push({ label: 'Edit Team', onClick: () => onOpenEditTeam(t) });
                   items.push({
                     label: 'Delete Team',

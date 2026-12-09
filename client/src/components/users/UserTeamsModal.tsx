@@ -6,10 +6,8 @@ export interface UserWithTaskCounts {
   _id: string;
   name: string;
   email: string;
-  role: string;
-  customRoleId?: string;
-  customRoleName?: string;
-  membershipId?: string;
+  role: 'Admin' | 'Member' | string;
+  weeklyCapacityHours?: number;
   profileImageUrl?: string;
   createdAt?: string;
   pendingTasks?: number;
@@ -74,7 +72,6 @@ export default function UserTeamsModal({
       isOpen={isOpen}
       onClose={onClose}
       title={`Manage Teams for ${targetUser?.name || 'Member'}`}
-      subtitle="Assign or remove team memberships for this member"
       maxWidth="sm:max-w-md"
       footer={
         <>
@@ -112,7 +109,7 @@ export default function UserTeamsModal({
               <div className="text-xs font-bold text-slate-800">{targetUser.name}</div>
               <div className="text-[11px] text-slate-400 truncate">{targetUser.email}</div>
             </div>
-            <span className="text-[11px] font-bold text-slate-500 bg-white px-2.5 py-1 rounded-lg border border-slate-200/80 shadow-2xs">
+            <span className="text-[11px] font-bold text-slate-500 bg-white px-2.5 py-1 rounded-lg border border-slate-200/80 shadow-sm shrink-0">
               {selectedTeamIds.length} Teams
             </span>
           </div>
@@ -127,7 +124,7 @@ export default function UserTeamsModal({
               value={filterQuery}
               onChange={(e) => setFilterQuery(e.target.value)}
               placeholder="Search teams..."
-              className="w-full pl-9 pr-8 py-1.5 bg-slate-50 border border-slate-200/80 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500/40 transition-all shadow-2xs"
+              className="w-full pl-9 pr-8 py-1.5 bg-slate-50 border border-slate-200/80 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all shadow-sm"
             />
             {filterQuery && (
               <button
@@ -157,25 +154,25 @@ export default function UserTeamsModal({
               return (
                 <label
                   key={t._id}
-                  className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition-all ${
+                  className={`flex items-center justify-between gap-2 p-3 rounded-xl border cursor-pointer transition-all ${
                     isSelected
-                      ? 'border-primary/40 bg-primary/5 shadow-2xs'
+                      ? 'border-primary/40 bg-primary/5 shadow-sm'
                       : 'border-slate-200/80 hover:bg-slate-50'
                   }`}
                 >
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
                     <input
                       type="checkbox"
                       checked={isSelected}
                       onChange={(e) => onToggleTeam(t._id, e.target.checked)}
-                      className="rounded-md border-slate-300 text-primary focus:ring-primary h-4 w-4"
+                      className="rounded-md border-slate-300 text-primary focus:ring-primary h-4 w-4 shrink-0"
                     />
-                    <div>
-                      <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                        <UsersRound className="w-3.5 h-3.5 text-slate-400" />
-                        <span>{t.name}</span>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-800 flex flex-wrap items-center gap-1.5">
+                        <UsersRound className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span className="truncate">{t.name}</span>
                         {isLead && (
-                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/10 text-amber-600 font-bold border border-amber-500/20 flex items-center gap-0.5">
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 font-bold border border-amber-500/20 flex items-center gap-0.5">
                             <Crown className="w-3 h-3 text-amber-500" /> Lead
                           </span>
                         )}
