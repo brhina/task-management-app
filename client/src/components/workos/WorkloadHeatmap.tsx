@@ -57,14 +57,11 @@ export default function WorkloadHeatmap({
               <Users className="w-5 h-5 text-primary" />
               <h3 className="text-base font-bold text-slate-800">Team Capacity & Workload Distribution</h3>
             </div>
-            <p className="text-xs text-slate-500 mt-1">
-              Monitors individual work commitments against weekly capacity limits to prevent burnout and bottlenecks.
-            </p>
           </div>
 
           <div className="flex items-center gap-3 w-full sm:w-auto">
             <div className="text-right">
-              <div className="text-xs text-slate-500 font-medium">Org Utilization</div>
+              <div className="text-xs text-slate-500 font-medium">Capacity Utilization</div>
               <div className="text-lg font-black text-slate-800">{overallUtilization}%</div>
             </div>
 
@@ -95,8 +92,8 @@ export default function WorkloadHeatmap({
                 <YAxis tick={{ fontSize: 11, fill: '#64748B' }} />
                 <Tooltip
                   cursor={{ fill: 'transparent' }}
-                  formatter={(value: any, name: any) => [
-                    `${value} hours`,
+                  formatter={(value, name) => [
+                    `${value ?? 0} hours`,
                     name === 'assigned' ? 'Assigned Effort' : 'Weekly Capacity',
                   ]}
                   contentStyle={{
@@ -134,11 +131,10 @@ export default function WorkloadHeatmap({
 
       {/* Detailed Member Table */}
       <div className="card bg-white border border-gray-200 p-0 overflow-hidden">
-        <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between">
+        <div className="px-4 py-3 border-b border-gray-100 flex flex-wrap items-center justify-between gap-2">
           <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
             Team Member Capacity Roster ({members.length})
           </h4>
-          <span className="text-[10px] text-slate-500 font-medium">Updated live based on active task commitments</span>
         </div>
 
         {members.length === 0 ? (
@@ -150,12 +146,12 @@ export default function WorkloadHeatmap({
             {members.map((m) => (
               <div key={m.userId} className="p-4 hover:bg-slate-50/80 transition-colors">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
                     <div className="w-9 h-9 rounded-full bg-slate-100 text-slate-700 flex items-center justify-center font-bold text-sm shrink-0 border border-slate-200">
                       {m.name.charAt(0).toUpperCase()}
                     </div>
-                    <div>
-                      <div className="text-sm font-semibold text-slate-800 flex items-center gap-2">
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-slate-800 flex flex-wrap items-center gap-2">
                         {m.name}
                         {m.status === 'Overloaded' && (
                           <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-rose-100 text-rose-700 border border-rose-200 flex items-center gap-1">
@@ -180,7 +176,7 @@ export default function WorkloadHeatmap({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-6 sm:justify-end text-xs">
+                  <div className="flex flex-wrap items-center gap-4 sm:gap-6 sm:justify-end text-xs">
                     <div>
                       <span className="text-slate-400 block text-[10px] font-semibold uppercase">Active Tasks</span>
                       <span className="font-bold text-slate-800">{m.activeTaskCount} tasks</span>

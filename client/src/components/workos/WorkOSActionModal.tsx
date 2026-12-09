@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Zap, AlertTriangle, CheckCircle2, X, RefreshCw } from 'lucide-react';
-import api from '../../utils/axios';
+import api, { getApiErrorMessage } from '../../utils/axios';
 import { apiPaths } from '../../utils/apiPaths';
 
 interface ActionItem {
@@ -37,8 +37,8 @@ export default function WorkOSActionModal({
       });
       onSuccess(res.data?.message || `Action executed successfully.`);
       onClose();
-    } catch (err: any) {
-      setError(err.response?.data?.message || err.message || 'Failed to execute WorkOS action');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to execute WorkOS action'));
     } finally {
       setExecuting(false);
     }

@@ -22,7 +22,7 @@ export default function WorkOSHealthGauge({ health }: WorkOSHealthGaugeProps) {
     { name: 'Remaining', value: Math.max(0, 100 - score) },
   ], [score]);
 
-  const { color, strokeColor, label, bg, icon: Icon } = useMemo(() => {
+  const { color, label, bg, icon: Icon } = useMemo(() => {
     switch (status) {
       case 'on_track':
         return {
@@ -107,9 +107,6 @@ export default function WorkOSHealthGauge({ health }: WorkOSHealthGaugeProps) {
               <Activity className="w-3.5 h-3.5 text-primary" />
               WorkOS Health Score
             </h2>
-            <p className="text-[11px] text-slate-500 mt-0.5 max-w-sm">
-              Real-time aggregate index across execution throughput, capacity safety, velocity, and goal alignment.
-            </p>
           </div>
         </div>
 
