@@ -20,7 +20,6 @@ export type GoalCategory = "Company" | "Team" | "Individual";
 export type GoalPriority = "Low" | "Medium" | "High" | "Critical";
 
 export interface IGoal {
-  orgId: mongoose.Types.ObjectId;
   title: string;
   objective?: string;
   metric?: string;
@@ -42,12 +41,6 @@ export interface IGoalDocument extends IGoal, mongoose.Document {
 
 const goalSchema = new mongoose.Schema<IGoalDocument>(
   {
-    orgId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Organization",
-      required: true,
-      index: true,
-    },
     title: {
       type: String,
       required: true,
@@ -123,8 +116,8 @@ const goalSchema = new mongoose.Schema<IGoalDocument>(
   { timestamps: true },
 );
 
-goalSchema.index({ orgId: 1, title: 1 });
-goalSchema.index({ orgId: 1, status: 1, ownerId: 1 });
+goalSchema.index({ title: 1 });
+goalSchema.index({ status: 1, ownerId: 1 });
 goalSchema.index({ title: "text", objective: "text" });
 
 const Goal = mongoose.model<IGoalDocument>("Goal", goalSchema);

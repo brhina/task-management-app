@@ -3,7 +3,6 @@ import mongoose from "mongoose";
 export type SprintStatus = "Planned" | "Active" | "Completed" | "Cancelled";
 
 export interface ISprint {
-  orgId: mongoose.Types.ObjectId;
   projectId: mongoose.Types.ObjectId;
   name: string;
   startDate: Date;
@@ -22,12 +21,6 @@ export interface ISprintDocument extends ISprint, mongoose.Document {
 
 const sprintSchema = new mongoose.Schema<ISprintDocument>(
   {
-    orgId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Organization",
-      required: true,
-      index: true,
-    },
     projectId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Project",
@@ -55,7 +48,7 @@ const sprintSchema = new mongoose.Schema<ISprintDocument>(
   { timestamps: true },
 );
 
-sprintSchema.index({ orgId: 1, projectId: 1, startDate: -1 });
+sprintSchema.index({ projectId: 1, startDate: -1 });
 
 const Sprint = mongoose.model<ISprintDocument>("Sprint", sprintSchema);
 export default Sprint;

@@ -46,7 +46,6 @@ export async function processRecurringTasks(): Promise<number> {
     const newDue = new Date(newStart.getTime() + spanMs);
 
     await Task.create({
-      orgId: source.orgId,
       title: source.title,
       description: source.description,
       priority: source.priority,

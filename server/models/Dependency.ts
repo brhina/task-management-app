@@ -4,7 +4,6 @@ export type DependencyType = "FS" | "SS" | "FF";
 export type DependencyStatus = "Active" | "Resolved";
 
 export interface IDependency {
-  orgId: mongoose.Types.ObjectId;
   fromTaskId: mongoose.Types.ObjectId; // prerequisite
   toTaskId: mongoose.Types.ObjectId; // dependent
   type: DependencyType;
@@ -19,12 +18,6 @@ export interface IDependencyDocument extends IDependency, mongoose.Document {
 
 const dependencySchema = new mongoose.Schema<IDependencyDocument>(
   {
-    orgId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Organization",
-      required: true,
-      index: true,
-    },
     fromTaskId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Task",
@@ -59,7 +52,7 @@ const dependencySchema = new mongoose.Schema<IDependencyDocument>(
 );
 
 dependencySchema.index(
-  { orgId: 1, fromTaskId: 1, toTaskId: 1, type: 1 },
+  { fromTaskId: 1, toTaskId: 1, type: 1 },
   { unique: true },
 );
 

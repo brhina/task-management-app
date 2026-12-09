@@ -1,11 +1,10 @@
 import mongoose from "mongoose";
 
-export type SnapshotScopeType = "Org" | "Project" | "User";
+export type SnapshotScopeType = "All" | "Project" | "User";
 
 export interface IInsightSnapshot {
-  orgId: mongoose.Types.ObjectId;
   scopeType: SnapshotScopeType;
-  scopeId: mongoose.Types.ObjectId;
+  scopeId?: mongoose.Types.ObjectId | null;
   computedAt: Date;
   payload: any;
 }
@@ -18,21 +17,15 @@ export interface IInsightSnapshotDocument
 
 const insightSnapshotSchema = new mongoose.Schema<IInsightSnapshotDocument>(
   {
-    orgId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Organization",
-      required: true,
-      index: true,
-    },
     scopeType: {
       type: String,
-      enum: ["Org", "Project", "User"],
+      enum: ["All", "Project", "User"],
       required: true,
       index: true,
     },
     scopeId: {
       type: mongoose.Schema.Types.ObjectId,
-      required: true,
+      default: null,
       index: true,
     },
     computedAt: {
@@ -50,7 +43,6 @@ const insightSnapshotSchema = new mongoose.Schema<IInsightSnapshotDocument>(
 );
 
 insightSnapshotSchema.index({
-  orgId: 1,
   scopeType: 1,
   scopeId: 1,
   computedAt: -1,

@@ -26,10 +26,9 @@ export interface ITaskRecurrence {
 }
 
 export interface ITask {
-  orgId: mongoose.Types.ObjectId;
   title: string;
   description: string;
-  priority: "Low" | "Medium" | "High";
+  priority: "Low" | "Medium" | "High" | "Critical";
   status: "Pending" | "In Progress" | "In Review" | "Completed";
   dueDate: Date;
   startDate?: Date;
@@ -102,12 +101,6 @@ const recurrenceSchema = new mongoose.Schema<ITaskRecurrence>(
 
 const taskSchema = new mongoose.Schema<ITaskDocument>(
   {
-    orgId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Organization",
-      required: true,
-      index: true,
-    },
     title: {
       type: String,
       required: true,
@@ -118,7 +111,7 @@ const taskSchema = new mongoose.Schema<ITaskDocument>(
     },
     priority: {
       type: String,
-      enum: ["Low", "Medium", "High"],
+      enum: ["Low", "Medium", "High", "Critical"],
       default: "Medium",
     },
     status: {
@@ -225,11 +218,11 @@ const taskSchema = new mongoose.Schema<ITaskDocument>(
 );
 
 taskSchema.index({ title: "text", description: "text", tags: "text", category: "text" });
-taskSchema.index({ orgId: 1, "recurrence.nextRunAt": 1 });
-taskSchema.index({ orgId: 1, parentTaskId: 1, sortOrder: 1 });
-taskSchema.index({ orgId: 1, assignedTo: 1, status: 1 });
-taskSchema.index({ orgId: 1, projectId: 1, status: 1 });
-taskSchema.index({ orgId: 1, dueDate: 1 });
+taskSchema.index({ "recurrence.nextRunAt": 1 });
+taskSchema.index({ parentTaskId: 1, sortOrder: 1 });
+taskSchema.index({ assignedTo: 1, status: 1 });
+taskSchema.index({ projectId: 1, status: 1 });
+taskSchema.index({ dueDate: 1 });
 
 const Task = mongoose.model<ITaskDocument>("Task", taskSchema);
 

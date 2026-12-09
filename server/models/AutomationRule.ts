@@ -7,7 +7,6 @@ export type AutomationTrigger =
   | "daily_summary";
 
 export interface IAutomationRule {
-  orgId: mongoose.Types.ObjectId;
   name: string;
   enabled: boolean;
   trigger: AutomationTrigger;
@@ -23,12 +22,6 @@ export interface IAutomationRuleDocument
 
 const automationRuleSchema = new mongoose.Schema<IAutomationRuleDocument>(
   {
-    orgId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Organization",
-      required: true,
-      index: true,
-    },
     name: {
       type: String,
       required: true,
@@ -63,7 +56,7 @@ const automationRuleSchema = new mongoose.Schema<IAutomationRuleDocument>(
   { timestamps: true },
 );
 
-automationRuleSchema.index({ orgId: 1, trigger: 1, enabled: 1 });
+automationRuleSchema.index({ trigger: 1, enabled: 1 });
 
 const AutomationRule = mongoose.model<IAutomationRuleDocument>(
   "AutomationRule",

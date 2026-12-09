@@ -4,7 +4,6 @@ export type KeyResultUnit = "percentage" | "currency" | "number" | "boolean";
 export type KeyResultStatus = "Not Started" | "In Progress" | "Completed" | "At Risk";
 
 export interface IKeyResult {
-  orgId: mongoose.Types.ObjectId;
   objectiveId: mongoose.Types.ObjectId;
   title: string;
   metric?: string;
@@ -25,12 +24,6 @@ export interface IKeyResultDocument extends IKeyResult, mongoose.Document {
 
 const keyResultSchema = new mongoose.Schema<IKeyResultDocument>(
   {
-    orgId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Organization",
-      required: true,
-      index: true,
-    },
     objectiveId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Goal",
@@ -64,8 +57,6 @@ const keyResultSchema = new mongoose.Schema<IKeyResultDocument>(
   },
   { timestamps: true },
 );
-
-keyResultSchema.index({ orgId: 1, objectiveId: 1 });
 
 const KeyResult = mongoose.model<IKeyResultDocument>("KeyResult", keyResultSchema);
 export default KeyResult;

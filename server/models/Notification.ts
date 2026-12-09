@@ -7,10 +7,10 @@ export type NotificationType =
   | "comment_added"
   | "due_date_approaching"
   | "digest"
+  | "automation_alert"
   | "general";
 
 export interface INotification {
-  orgId: mongoose.Types.ObjectId;
   userId: mongoose.Types.ObjectId;
   type: NotificationType;
   title: string;
@@ -27,12 +27,6 @@ export interface INotificationDocument extends INotification, mongoose.Document 
 
 const notificationSchema = new mongoose.Schema<INotificationDocument>(
   {
-    orgId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Organization",
-      required: true,
-      index: true,
-    },
     userId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
@@ -48,6 +42,7 @@ const notificationSchema = new mongoose.Schema<INotificationDocument>(
         "comment_added",
         "due_date_approaching",
         "digest",
+        "automation_alert",
         "general",
       ],
       required: true,
@@ -62,7 +57,6 @@ const notificationSchema = new mongoose.Schema<INotificationDocument>(
 );
 
 notificationSchema.index({ userId: 1, read: 1, createdAt: -1 });
-notificationSchema.index({ orgId: 1, userId: 1, createdAt: -1 });
 
 const Notification = mongoose.model<INotificationDocument>(
   "Notification",

@@ -6,11 +6,10 @@ export interface ITemplateTodo {
 }
 
 export interface ITaskTemplate {
-  orgId: mongoose.Types.ObjectId;
   name: string;
   title: string;
   description: string;
-  priority: "Low" | "Medium" | "High";
+  priority: "Low" | "Medium" | "High" | "Critical";
   tags?: string[];
   category?: string;
   impactScore?: number;
@@ -34,18 +33,12 @@ const templateTodoSchema = new mongoose.Schema<ITemplateTodo>(
 
 const taskTemplateSchema = new mongoose.Schema<ITaskTemplateDocument>(
   {
-    orgId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Organization",
-      required: true,
-      index: true,
-    },
     name: { type: String, required: true, trim: true },
     title: { type: String, required: true, trim: true },
     description: { type: String, required: true },
     priority: {
       type: String,
-      enum: ["Low", "Medium", "High"],
+      enum: ["Low", "Medium", "High", "Critical"],
       default: "Medium",
     },
     tags: [{ type: String, trim: true }],
@@ -62,7 +55,7 @@ const taskTemplateSchema = new mongoose.Schema<ITaskTemplateDocument>(
   { timestamps: true },
 );
 
-taskTemplateSchema.index({ orgId: 1, name: 1 });
+taskTemplateSchema.index({ name: 1 });
 
 const TaskTemplate = mongoose.model<ITaskTemplateDocument>(
   "TaskTemplate",

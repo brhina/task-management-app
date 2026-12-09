@@ -7,6 +7,7 @@ export interface IUser {
   password: string;
   profileImageUrl?: string;
   role: "Admin" | "Member";
+  weeklyCapacityHours?: number;
   twoFactorEnabled?: boolean;
   twoFactorSecret?: string;
 }
@@ -39,6 +40,12 @@ const userSchema = new mongoose.Schema<IUserDocument>(
       type: String,
       enum: ["Admin", "Member"],
       default: "Member",
+    },
+    weeklyCapacityHours: {
+      type: Number,
+      default: 40,
+      min: 1,
+      max: 168,
     },
     twoFactorEnabled: {
       type: Boolean,

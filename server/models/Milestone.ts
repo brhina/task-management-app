@@ -3,7 +3,6 @@ import mongoose from "mongoose";
 export type MilestoneStatus = "Planned" | "In Progress" | "Completed" | "At Risk";
 
 export interface IMilestone {
-  orgId: mongoose.Types.ObjectId;
   projectId: mongoose.Types.ObjectId;
   title: string;
   description?: string;
@@ -19,12 +18,6 @@ export interface IMilestoneDocument extends IMilestone, mongoose.Document {
 
 const milestoneSchema = new mongoose.Schema<IMilestoneDocument>(
   {
-    orgId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Organization",
-      required: true,
-      index: true,
-    },
     projectId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Project",
@@ -44,7 +37,7 @@ const milestoneSchema = new mongoose.Schema<IMilestoneDocument>(
   { timestamps: true },
 );
 
-milestoneSchema.index({ orgId: 1, projectId: 1, targetDate: 1 });
+milestoneSchema.index({ projectId: 1, targetDate: 1 });
 
 const Milestone = mongoose.model<IMilestoneDocument>("Milestone", milestoneSchema);
 export default Milestone;

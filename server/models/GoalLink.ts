@@ -3,7 +3,6 @@ import mongoose from "mongoose";
 export type GoalLinkType = "GoalToProject" | "GoalToTask";
 
 export interface IGoalLink {
-  orgId: mongoose.Types.ObjectId;
   goalId: mongoose.Types.ObjectId;
   linkType: GoalLinkType;
   projectId?: mongoose.Types.ObjectId;
@@ -17,12 +16,6 @@ export interface IGoalLinkDocument extends IGoalLink, mongoose.Document {
 
 const goalLinkSchema = new mongoose.Schema<IGoalLinkDocument>(
   {
-    orgId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Organization",
-      required: true,
-      index: true,
-    },
     goalId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Goal",
@@ -52,11 +45,11 @@ const goalLinkSchema = new mongoose.Schema<IGoalLinkDocument>(
 );
 
 goalLinkSchema.index(
-  { orgId: 1, goalId: 1, projectId: 1 },
+  { goalId: 1, projectId: 1 },
   { unique: true, sparse: true },
 );
 goalLinkSchema.index(
-  { orgId: 1, goalId: 1, taskId: 1 },
+  { goalId: 1, taskId: 1 },
   { unique: true, sparse: true },
 );
 

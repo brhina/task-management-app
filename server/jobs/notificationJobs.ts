@@ -2,7 +2,6 @@ import cron from "node-cron";
 import Task from "../models/Task.js";
 import User from "../models/User.js";
 import NotificationPreference from "../models/NotificationPreference.js";
-import OrgMembership from "../models/OrgMembership.js";
 import { notifyUser } from "../services/notificationService.js";
 import { emailTemplate, sendEmail } from "../services/emailService.js";
 
@@ -19,16 +18,22 @@ export async function processDueDateReminders(): Promise<number> {
 
   let n = 0;
   for (const task of tasks) {
-    await notifyUser({
-      orgId: String(task.orgId),
-      userId: String(task.assignedTo),
-      type: "due_date_approaching",
-      title: "Task due soon",
-      message: `"${task.title}" is due ${task.dueDate.toLocaleString()}`,
-      link: `/user/task/${task._id}`,
-      meta: { taskId: String(task._id) },
-    });
-    n += 1;
+    if (!task.assignedTo) continue;
+    const assignees = Array.isArray(task.assignedTo)
+      ? task.assignedTo
+      : [task.assignedTo];
+    for (const assigneeId of assignees) {
+      if (!assigneeId) continue;
+      await notifyUser({
+        userId: String(assigneeId),
+        type: "due_date_approaching",
+        title: "Task due soon",
+        message: `"${task.title}" is due ${task.dueDate.toLocaleString()}`,
+        link: `/tasks/${task._id}`,
+        meta: { taskId: String(task._id) },
+      });
+      n += 1;
+    }
   }
   return n;
 }
@@ -45,33 +50,25 @@ export async function processDigests(frequency: "daily" | "weekly"): Promise<num
       : new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
 
   for (const pref of prefs) {
-    const memberships = await OrgMembership.find({
-      userId: pref.userId,
-      status: "Active",
-    });
-    if (memberships.length === 0) continue;
-
-    const orgIds = memberships.map((m) => m.orgId);
-    const assigned = await Task.countDocuments({
-      orgId: { $in: orgIds },
-      assignedTo: pref.userId,
-      status: { $ne: "Completed" },
-    });
-    const completed = await Task.countDocuments({
-      orgId: { $in: orgIds },
-      assignedTo: pref.userId,
-      status: "Completed",
-      updatedAt: { $gte: since },
-    });
-    const overdue = await Task.countDocuments({
-      orgId: { $in: orgIds },
-      assignedTo: pref.userId,
-      status: { $ne: "Completed" },
-      dueDate: { $lt: new Date() },
-    });
-
     const user = await User.findById(pref.userId).select("email name");
     if (!user?.email) continue;
+
+    const [assigned, completed, overdue] = await Promise.all([
+      Task.countDocuments({
+        assignedTo: pref.userId,
+        status: { $ne: "Completed" },
+      }),
+      Task.countDocuments({
+        assignedTo: pref.userId,
+        status: "Completed",
+        updatedAt: { $gte: since },
+      }),
+      Task.countDocuments({
+        assignedTo: pref.userId,
+        status: { $ne: "Completed" },
+        dueDate: { $lt: new Date() },
+      }),
+    ]);
 
     const body = `
       <p>Hi ${user.name},</p>
@@ -95,12 +92,11 @@ export async function processDigests(frequency: "daily" | "weekly"): Promise<num
     });
 
     await notifyUser({
-      orgId: String(orgIds[0]),
       userId: String(pref.userId),
       type: "digest",
       title: `${frequency === "daily" ? "Daily" : "Weekly"} digest`,
       message: `${assigned} open, ${completed} completed, ${overdue} overdue`,
-      link: "/user/dashboard",
+      link: "/dashboard",
     });
     sent += 1;
   }

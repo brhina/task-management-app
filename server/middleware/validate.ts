@@ -6,11 +6,8 @@ export const registerSchema = z.object({
   email: z.string().email("Invalid email format"),
   password: z.string().min(6, "Password must be at least 6 characters"),
   profileImageUrl: z.string().url("Invalid URL").optional().or(z.literal("")),
+  inviteToken: z.string().optional(),
   adminInviteToken: z.string().optional(),
-  orgId: z.string().optional(),
-  orgInviteToken: z.string().optional(),
-  workspaceName: z.string().max(100).optional(),
-  plan: z.enum(["Free", "Pro", "Enterprise"]).optional(),
 });
 
 export const loginSchema = z.object({
@@ -41,6 +38,7 @@ export const createTaskSchema = z.object({
     )
     .optional(),
   projectId: z.string().optional(),
+  teamId: z.string().optional(),
   goalIds: z.array(z.string()).optional(),
   tags: z.array(z.string()).optional(),
   category: z.string().max(100).optional(),
@@ -79,6 +77,7 @@ export const updateTaskSchema = z.object({
     )
     .optional(),
   projectId: z.string().nullable().optional(),
+  teamId: z.string().nullable().optional(),
   goalIds: z.array(z.string()).optional(),
   tags: z.array(z.string()).optional(),
   category: z.string().max(100).optional(),
@@ -123,6 +122,7 @@ export const createProjectSchema = z.object({
   startDate: z.string().optional(),
   targetDate: z.string().optional(),
   ownerId: z.string().optional(),
+  teamId: z.string().nullable().optional(),
 });
 
 export const updateProjectSchema = z.object({
@@ -134,6 +134,7 @@ export const updateProjectSchema = z.object({
   startDate: z.string().optional(),
   targetDate: z.string().optional(),
   ownerId: z.string().optional(),
+  teamId: z.string().nullable().optional(),
 });
 
 export const createGoalSchema = z.object({
@@ -163,14 +164,23 @@ export const createGoalSchema = z.object({
   endDate: z.string().optional(),
 });
 
-export const createOrgSchema = z.object({
-  name: z.string().min(1, "Organization name is required").max(100),
-  plan: z.enum(["Free", "Pro", "Enterprise"]).optional(),
+export const inviteMemberSchema = z.object({
+  email: z.string().email("Invalid email format").optional(),
+  role: z.enum(["Admin", "Member"]).optional(),
 });
 
-export const inviteMemberSchema = z.object({
+export const createUserSchema = z.object({
+  name: z.string().min(1, "Name is required").max(100),
   email: z.string().email("Invalid email format"),
-  role: z.enum(["OrgAdmin", "OrgMember"]).optional(),
+  password: z.string().min(6, "Password must be at least 6 characters"),
+  role: z.enum(["Admin", "Member"]).optional(),
+  position: z.string().max(100).optional(),
+  department: z.string().max(100).optional(),
+  weeklyCapacityHours: z.number().min(1).max(168).optional(),
+});
+
+export const updateUserRoleSchema = z.object({
+  role: z.enum(["Admin", "Member"]),
 });
 
 export const createDependencySchema = z.object({

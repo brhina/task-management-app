@@ -8,7 +8,6 @@ export type ProjectStatus =
   | "Archived";
 
 export interface IProject {
-  orgId: mongoose.Types.ObjectId;
   name: string;
   description?: string;
   ownerId: mongoose.Types.ObjectId;
@@ -25,12 +24,6 @@ export interface IProjectDocument extends IProject, mongoose.Document {
 
 const projectSchema = new mongoose.Schema<IProjectDocument>(
   {
-    orgId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Organization",
-      required: true,
-      index: true,
-    },
     name: {
       type: String,
       required: true,
@@ -71,8 +64,7 @@ const projectSchema = new mongoose.Schema<IProjectDocument>(
   { timestamps: true },
 );
 
-projectSchema.index({ orgId: 1, name: 1 });
-projectSchema.index({ orgId: 1, status: 1 });
+projectSchema.index({ name: 1 });
 projectSchema.index({ name: "text", description: "text" });
 
 const Project = mongoose.model<IProjectDocument>("Project", projectSchema);

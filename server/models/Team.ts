@@ -1,7 +1,6 @@
 import mongoose from "mongoose";
 
 export interface ITeam {
-  orgId: mongoose.Types.ObjectId;
   name: string;
   description?: string;
   leadId?: mongoose.Types.ObjectId;
@@ -17,13 +16,7 @@ export interface ITeamDocument extends ITeam, mongoose.Document {
 
 const teamSchema = new mongoose.Schema<ITeamDocument>(
   {
-    orgId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Organization",
-      required: true,
-      index: true,
-    },
-    name: { type: String, required: true, trim: true },
+    name: { type: String, required: true, trim: true, unique: true },
     description: { type: String, trim: true },
     leadId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -48,8 +41,7 @@ const teamSchema = new mongoose.Schema<ITeamDocument>(
   { timestamps: true },
 );
 
-teamSchema.index({ orgId: 1, name: 1 }, { unique: true });
-teamSchema.index({ orgId: 1, parentTeamId: 1 });
+teamSchema.index({ parentTeamId: 1 });
 
 const Team = mongoose.model<ITeamDocument>("Team", teamSchema);
 export default Team;
