@@ -1,20 +1,15 @@
-import { Response } from "express";
+import type { Response } from "express";
 import Sprint from "../models/Sprint.js";
 import Task from "../models/Task.js";
 import Project from "../models/Project.js";
-import { AuthRequest } from "../middleware/authMiddleware.js";
+import type { AuthRequest } from "../middleware/authMiddleware.js";
 
 export const listSprints = async (
   req: AuthRequest,
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const filter: Record<string, unknown> = { orgId: req.orgId };
+    const filter: Record<string, unknown> = {};
     if (req.query.projectId) filter.projectId = req.query.projectId;
     if (req.query.status) filter.status = req.query.status;
 
@@ -30,24 +25,16 @@ export const getSprintById = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const sprint = await Sprint.findOne({
-      _id: req.params.id,
-      orgId: req.orgId,
-    });
+    const sprint = await Sprint.findById(req.params.id);
     if (!sprint) {
       res.status(404).json({ message: "Sprint not found" });
       return;
     }
 
-    const tasks = await Task.find({
-      orgId: req.orgId,
-      sprintId: sprint._id,
-    }).populate("assignedTo", "name email profileImageUrl");
+    const tasks = await Task.find({ sprintId: sprint._id }).populate(
+      "assignedTo",
+      "name email profileImageUrl",
+    );
 
     const completed = tasks.filter((t) => t.status === "Completed");
     const velocityHours = completed.reduce(
@@ -77,22 +64,18 @@ export const createSprint = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
 
-    const project = await Project.findOne({
-      _id: req.body.projectId,
-      orgId: req.orgId,
-    });
+    const project = await Project.findById(req.body.projectId);
     if (!project) {
       res.status(404).json({ message: "Project not found" });
       return;
     }
 
     const sprint = await Sprint.create({
-      orgId: req.orgId,
       projectId: req.body.projectId,
       name: req.body.name,
       startDate: req.body.startDate,
@@ -115,15 +98,7 @@ export const updateSprint = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const sprint = await Sprint.findOne({
-      _id: req.params.id,
-      orgId: req.orgId,
-    });
+    const sprint = await Sprint.findById(req.params.id);
     if (!sprint) {
       res.status(404).json({ message: "Sprint not found" });
       return;
@@ -153,22 +128,14 @@ export const deleteSprint = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const sprint = await Sprint.findOne({
-      _id: req.params.id,
-      orgId: req.orgId,
-    });
+    const sprint = await Sprint.findById(req.params.id);
     if (!sprint) {
       res.status(404).json({ message: "Sprint not found" });
       return;
     }
 
     await Task.updateMany(
-      { orgId: req.orgId, sprintId: sprint._id },
+      { sprintId: sprint._id },
       { $unset: { sprintId: 1 } },
     );
     await sprint.deleteOne();
@@ -183,15 +150,7 @@ export const assignSprintTasks = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const sprint = await Sprint.findOne({
-      _id: req.params.id,
-      orgId: req.orgId,
-    });
+    const sprint = await Sprint.findById(req.params.id);
     if (!sprint) {
       res.status(404).json({ message: "Sprint not found" });
       return;
@@ -201,19 +160,19 @@ export const assignSprintTasks = async (
 
     if (Array.isArray(taskIds) && taskIds.length > 0) {
       await Task.updateMany(
-        { _id: { $in: taskIds }, orgId: req.orgId },
+        { _id: { $in: taskIds }, projectId: sprint.projectId },
         { sprintId: sprint._id },
       );
     }
 
     if (Array.isArray(unassignTaskIds) && unassignTaskIds.length > 0) {
       await Task.updateMany(
-        { _id: { $in: unassignTaskIds }, orgId: req.orgId, sprintId: sprint._id },
+        { _id: { $in: unassignTaskIds }, sprintId: sprint._id },
         { $unset: { sprintId: 1 } },
       );
     }
 
-    const tasks = await Task.find({ orgId: req.orgId, sprintId: sprint._id });
+    const tasks = await Task.find({ sprintId: sprint._id });
     res.status(200).json({ message: "Sprint tasks updated", data: tasks });
   } catch (error: any) {
     res.status(500).json({ message: error.message });

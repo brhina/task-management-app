@@ -1,35 +1,44 @@
-import { Response } from "express";
+import type { Response } from "express";
 import Task from "../models/Task.js";
-import Dependency from "../models/Dependency.js";
-import { AuthRequest } from "../middleware/authMiddleware.js";
-import mongoose from "mongoose";
+import Project from "../models/Project.js";
+import Milestone from "../models/Milestone.js";
+import { isAdmin, type AuthRequest } from "../middleware/authMiddleware.js";
 import { runAutomations } from "../services/automationRunner.js";
 import { logTaskActivity } from "../services/activityLogger.js";
 import { rollupParentProgress } from "../services/subtaskRollup.js";
 import { saveUploadedFile, deleteStoredFile } from "../services/fileStorage.js";
-import {
-  notifyUser,
-  notifyMany,
-  broadcastTaskUpdate,
-} from "../services/notificationService.js";
+import { notifyMany, broadcastTaskUpdate } from "../services/notificationService.js";
 import { resolveMentions } from "../utils/mentions.js";
-import { isOrgOwnerRole } from "../constants/permissions.js";
+import { canViewAllTasks, extractIdList } from "../utils/accessControl.js";
+import {
+  RelationError,
+  attachNestedSubtasks,
+  cleanupDeletedTaskRelations,
+  enrichTaskProgress,
+  extractRelationId,
+  resolveTaskProjectAndSprintRelations,
+} from "../services/taskHierarchy.js";
 
-const isOrgElevated = (role: string | undefined) => isOrgOwnerRole(role);
+const TASK_RELATIONS_POPULATE = [
+  { path: "assignedTo", select: "name email profileImageUrl" },
+  { path: "projectId", select: "name status" },
+  { path: "sprintId", select: "name status" },
+  { path: "teamId", select: "name" },
+  { path: "parentTaskId", select: "title status priority" },
+];
 
 async function canAccessTask(req: AuthRequest, task: any): Promise<boolean> {
-  if (isOrgElevated(req.membershipRole)) return true;
   if (!req.user?._id) return false;
-  const userIdStr = req.user._id.toString();
+  if (canViewAllTasks(req)) return true;
 
-  if (task.assignedTo && (task.assignedTo._id || task.assignedTo).toString() === userIdStr) return true;
-  if (task.createdBy && (task.createdBy._id || task.createdBy).toString() === userIdStr) return true;
-  if (Array.isArray(task.collaborators) && task.collaborators.some((c: any) => (c._id || c).toString() === userIdStr)) return true;
+  const userIdStr = String(req.user._id);
+  if (extractIdList(task.assignedTo).includes(userIdStr)) return true;
+  if (extractIdList(task.createdBy).includes(userIdStr)) return true;
+  if (extractIdList(task.collaborators).includes(userIdStr)) return true;
 
   if (task.projectId) {
-    const Project = (await import("../models/Project.js")).default;
-    const project = await Project.findOne({ _id: task.projectId, orgId: req.orgId }).select("ownerId");
-    if (project && project.ownerId && project.ownerId.toString() === userIdStr) return true;
+    const project = await Project.findById(task.projectId).select("ownerId");
+    if (project?.ownerId && String(project.ownerId) === userIdStr) return true;
   }
 
   return false;
@@ -37,9 +46,19 @@ async function canAccessTask(req: AuthRequest, task: any): Promise<boolean> {
 
 const getTasks = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
+      return;
+    }
+
     const {
       status,
+      priority,
+      assignedTo,
       projectId,
+      teamId,
+      tag,
+      overdue,
       search,
       page: pageStr,
       limit: limitStr,
@@ -47,18 +66,26 @@ const getTasks = async (req: AuthRequest, res: Response): Promise<void> => {
       sprintId,
       topLevel,
     } = req.query;
-    const page = Math.max(1, parseInt(pageStr as string, 10) || 1);
-    const limit = Math.min(100, Math.max(1, parseInt(limitStr as string, 10) || 50));
+
+    const page = Math.max(1, parseInt(String(pageStr || "1"), 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(String(limitStr || "50"), 10) || 50));
     const skip = (page - 1) * limit;
 
-    let filter: any = {};
+    const filter: any = {};
 
-    if (status) {
-      filter.status = status;
+    if (status) filter.status = status;
+    if (priority) filter.priority = priority;
+    if (assignedTo) {
+      filter.assignedTo = assignedTo === "me" ? req.user._id : assignedTo;
     }
+    if (projectId) filter.projectId = projectId;
+    if (teamId) filter.teamId = teamId;
+    if (tag) filter.tags = tag;
 
-    if (projectId) {
-      filter.projectId = projectId;
+    if (overdue === "true") {
+      filter.status =
+        status && status !== "Completed" ? status : { $ne: "Completed" };
+      filter.dueDate = { $lt: new Date() };
     }
 
     if (parentTaskId) {
@@ -67,27 +94,16 @@ const getTasks = async (req: AuthRequest, res: Response): Promise<void> => {
       filter.parentTaskId = { $exists: false };
     }
 
-    if (sprintId) {
-      filter.sprintId = sprintId;
-    }
-
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    filter.orgId = new mongoose.Types.ObjectId(req.orgId);
+    if (sprintId) filter.sprintId = sprintId;
 
     const isSearch = Boolean(search);
-
-    if (isSearch) {
-      filter.$text = { $search: search as string };
-    }
+    if (isSearch) filter.$text = { $search: String(search) };
 
     let userFilter: any = {};
-    if (!isOrgElevated(req.membershipRole)) {
-      const Project = (await import("../models/Project.js")).default;
-      const userProjects = await Project.find({ orgId: req.orgId, ownerId: req.user._id }).select("_id");
+    if (!canViewAllTasks(req)) {
+      const userProjects = await Project.find({ ownerId: req.user._id }).select(
+        "_id",
+      );
       const userProjectIds = userProjects.map((p) => p._id);
 
       userFilter = {
@@ -95,66 +111,60 @@ const getTasks = async (req: AuthRequest, res: Response): Promise<void> => {
           { assignedTo: req.user._id },
           { createdBy: req.user._id },
           { collaborators: req.user._id },
-          ...(userProjectIds.length > 0 ? [{ projectId: { $in: userProjectIds } }] : []),
+          ...(userProjectIds.length > 0
+            ? [{ projectId: { $in: userProjectIds } }]
+            : []),
         ],
       };
     }
 
-    let baseFilter = { ...filter, ...userFilter };
+    const baseFilter = { ...filter, ...userFilter };
 
     const projection = isSearch ? { score: { $meta: "textScore" } } : {};
     const sortOptions: any = isSearch
       ? { score: { $meta: "textScore" }, createdAt: -1 }
       : { createdAt: -1 };
 
-    const total = await Task.countDocuments(baseFilter);
+    const [total, tasks] = await Promise.all([
+      Task.countDocuments(baseFilter),
+      Task.find(baseFilter, projection)
+        .sort(sortOptions)
+        .skip(skip)
+        .limit(limit)
+        .populate(TASK_RELATIONS_POPULATE),
+    ]);
 
-    let tasks = await Task.find(baseFilter, projection)
-      .sort(sortOptions)
-      .skip(skip)
-      .limit(limit)
-      .populate("assignedTo", "name email profileImageUrl")
-      .populate("parentTaskId", "title status priority");
+    const taskIds = tasks.map((t) => t._id);
+    const childSubtasks =
+      !parentTaskId && taskIds.length > 0
+        ? await Task.find({ parentTaskId: { $in: taskIds } })
+            .sort({ sortOrder: 1, createdAt: 1 })
+            .populate("assignedTo", "name email profileImageUrl")
+            .populate("sprintId", "name status")
+        : [];
 
-    const enrichedTasks = await Promise.all(
-      tasks.map(async (task) => {
-        const completedCount = task.todoCheckList.filter(
-          (todo) => todo.isCompleted === true,
-        ).length;
-        const totalCount = task.todoCheckList.length;
-        let progress = task.progress ?? 0;
-        if (totalCount > 0) {
-          progress = Math.round((completedCount / totalCount) * 100);
-        }
-        if (task.status === "Pending") {
-          if (progress === 100 || (totalCount > 0 && completedCount === totalCount)) {
-            progress = 0;
-          }
-        } else if (task.status === "Completed") {
-          progress = 100;
-        }
-
-        return {
-          ...task.toObject(),
-          completedCount,
-          totalCount,
-          progress,
-        };
-      }),
-    );
+    const enrichedTasks = attachNestedSubtasks(tasks, childSubtasks);
 
     const summaryFilter: any = { ...filter };
     delete summaryFilter.status;
     delete summaryFilter.$text;
-    if (!isOrgElevated(req.membershipRole)) {
+    if (!canViewAllTasks(req)) {
       Object.assign(summaryFilter, userFilter);
     }
 
-    const allTasks = await Task.countDocuments(summaryFilter);
-    const pendingTasks = await Task.countDocuments({ ...summaryFilter, status: "Pending" });
-    const inProgressTasks = await Task.countDocuments({ ...summaryFilter, status: "In Progress" });
-    const inReviewTasks = await Task.countDocuments({ ...summaryFilter, status: "In Review" });
-    const completedTasks = await Task.countDocuments({ ...summaryFilter, status: "Completed" });
+    const [
+      allTasks,
+      pendingTasks,
+      inProgressTasks,
+      inReviewTasks,
+      completedTasks,
+    ] = await Promise.all([
+      Task.countDocuments(summaryFilter),
+      Task.countDocuments({ ...summaryFilter, status: "Pending" }),
+      Task.countDocuments({ ...summaryFilter, status: "In Progress" }),
+      Task.countDocuments({ ...summaryFilter, status: "In Review" }),
+      Task.countDocuments({ ...summaryFilter, status: "Completed" }),
+    ]);
 
     res.status(200).json({
       message: "Tasks fetched successfully",
@@ -171,7 +181,7 @@ const getTasks = async (req: AuthRequest, res: Response): Promise<void> => {
           page,
           limit,
           total,
-          totalPages: Math.ceil(total / limit),
+          totalPages: Math.ceil(total / limit) || 1,
         },
       },
     });
@@ -182,15 +192,13 @@ const getTasks = async (req: AuthRequest, res: Response): Promise<void> => {
 
 const getTaskById = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const task = await Task.findOne({
-      _id: req.params.id,
-      orgId: req.orgId,
-    }).populate("assignedTo", "name email profileImageUrl");
+    const task = await Task.findById(req.params.id)
+      .populate("assignedTo", "name email profileImageUrl")
+      .populate("projectId", "name status targetDate")
+      .populate("sprintId", "name status startDate endDate")
+      .populate("teamId", "name")
+      .populate("parentTaskId", "title status priority projectId")
+      .populate("goalIds", "title status");
 
     if (!task) {
       res.status(404).json({ message: "Task not found" });
@@ -202,30 +210,18 @@ const getTaskById = async (req: AuthRequest, res: Response): Promise<void> => {
       return;
     }
 
-    const completedCount = task.todoCheckList.filter(
-      (todo) => todo.isCompleted === true,
-    ).length;
-    const totalCount = task.todoCheckList.length;
-    let progress = task.progress ?? 0;
-    if (totalCount > 0) {
-      progress = Math.round((completedCount / totalCount) * 100);
-    }
-    if (task.status === "Pending") {
-      if (progress === 100 || (totalCount > 0 && completedCount === totalCount)) {
-        progress = 0;
-      }
-    } else if (task.status === "Completed") {
-      progress = 100;
-    }
+    const subtasks = !task.parentTaskId
+      ? await Task.find({ parentTaskId: task._id })
+          .sort({ sortOrder: 1, createdAt: 1 })
+          .populate("assignedTo", "name email profileImageUrl")
+          .populate("sprintId", "name status")
+      : [];
+
+    const [enriched] = attachNestedSubtasks([task], subtasks);
 
     res.status(200).json({
       message: "Task fetched successfully",
-      data: {
-        ...task.toObject(),
-        completedCount,
-        totalCount,
-        progress,
-      },
+      data: enriched,
     });
   } catch (error: any) {
     res.status(500).json({ message: error.message });
@@ -234,6 +230,11 @@ const getTaskById = async (req: AuthRequest, res: Response): Promise<void> => {
 
 const createTask = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
+      return;
+    }
+
     const {
       title,
       description,
@@ -243,6 +244,7 @@ const createTask = async (req: AuthRequest, res: Response): Promise<void> => {
       assignedTo,
       todoCheckList,
       projectId,
+      teamId,
       goalIds,
       tags,
       category,
@@ -256,29 +258,25 @@ const createTask = async (req: AuthRequest, res: Response): Promise<void> => {
       recurrence,
     } = req.body;
 
-    const assigneeId = assignedTo && String(assignedTo).trim() !== "" ? assignedTo : null;
+    const assigneeList = extractIdList(assignedTo).filter(
+      (id) => id.trim() !== "",
+    );
 
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    if (parentTaskId) {
-      const parent = await Task.findOne({ _id: parentTaskId, orgId: req.orgId });
-      if (!parent) {
-        res.status(404).json({ message: "Parent task not found" });
-        return;
-      }
-    }
+    const resolvedRelations = await resolveTaskProjectAndSprintRelations({
+      parentTaskId,
+      projectId,
+      sprintId,
+      teamId,
+    });
 
     const task = await Task.create({
-      orgId: req.orgId,
       title,
       description,
       priority,
       dueDate,
       startDate,
-      projectId,
+      projectId: resolvedRelations.projectId,
+      teamId: resolvedRelations.teamId,
       goalIds,
       tags,
       category,
@@ -286,79 +284,78 @@ const createTask = async (req: AuthRequest, res: Response): Promise<void> => {
       effortHours,
       collaborators,
       blockersText,
-      assignedTo: assigneeId,
+      assignedTo: assigneeList,
       createdBy: req.user._id,
       attachments: [],
       todoCheckList,
-      parentTaskId,
+      parentTaskId: resolvedRelations.parentTaskId,
       sortOrder: sortOrder ?? 0,
-      sprintId,
+      sprintId: resolvedRelations.sprintId,
       recurrence: recurrence || null,
     });
 
     await logTaskActivity({
-      orgId: req.orgId,
       taskId: task._id,
       actorId: req.user._id,
       action: "created",
     });
 
-    if (parentTaskId) {
-      await rollupParentProgress(parentTaskId);
+    if (resolvedRelations.parentTaskId) {
+      await rollupParentProgress(resolvedRelations.parentTaskId);
     }
 
-    if (assigneeId) {
-      await notifyUser({
-        orgId: String(req.orgId),
-        userId: String(assigneeId),
+    if (assigneeList.length > 0) {
+      await notifyMany(assigneeList, {
         type: "task_assigned",
         title: "New task assigned",
         message: `You were assigned "${title}"`,
-        link: `/user/task/${task._id}`,
+        link: `/tasks/${task._id}`,
         actorId: String(req.user._id),
         meta: { taskId: String(task._id) },
       });
     }
 
-    const mentioned = await resolveMentions(
-      `${title} ${description || ""}`,
-      String(req.orgId),
-    );
+    const mentioned = await resolveMentions(`${title} ${description || ""}`);
     if (mentioned.length > 0) {
       await notifyMany(mentioned, {
-        orgId: String(req.orgId),
         type: "mention",
         title: "You were mentioned in a task",
         message: `${req.user.name || "Someone"} mentioned you in "${title}"`,
-        link: `/user/task/${task._id}`,
+        link: `/tasks/${task._id}`,
         actorId: String(req.user._id),
         meta: { taskId: String(task._id) },
       });
     }
 
-    broadcastTaskUpdate(String(req.orgId), {
+    const populatedTask = await Task.findById(task._id).populate(TASK_RELATIONS_POPULATE);
+    const enrichedCreated = enrichTaskProgress(populatedTask || task);
+
+    broadcastTaskUpdate({
       taskId: String(task._id),
       action: "created",
-      task,
+      task: enrichedCreated,
     });
 
-    await runAutomations({ orgId: req.orgId, trigger: "task_created", task });
+    await runAutomations({ trigger: "task_created", task: populatedTask || task });
 
-    res.status(201).json({ message: "Task created successfully", task });
+    res.status(201).json({ message: "Task created successfully", task: enrichedCreated });
   } catch (error: any) {
+    if (error instanceof RelationError) {
+      res.status(error.statusCode).json({ message: error.message });
+      return;
+    }
     res.status(500).json({ message: error.message });
   }
 };
 
 const updateTask = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
 
-    const task = await Task.findOne({ _id: req.params.id, orgId: req.orgId });
-
+    const task = await Task.findById(req.params.id);
     if (!task) {
       res.status(404).json({ message: "Task not found" });
       return;
@@ -370,7 +367,7 @@ const updateTask = async (req: AuthRequest, res: Response): Promise<void> => {
     }
 
     const prevStatus = task.status;
-    const prevAssignee = task.assignedTo ? String(task.assignedTo) : null;
+    const prevAssigneeKey = extractIdList(task.assignedTo).sort().join(",");
     const tracked: Array<{ field: string; from: unknown; to: unknown }> = [];
 
     const setIf = (field: string, value: unknown) => {
@@ -389,13 +386,76 @@ const updateTask = async (req: AuthRequest, res: Response): Promise<void> => {
     if (req.body.status !== undefined) setIf("status", req.body.status);
     if (req.body.dueDate !== undefined) setIf("dueDate", req.body.dueDate);
     if (req.body.startDate !== undefined) setIf("startDate", req.body.startDate);
+
     if (req.body.assignedTo !== undefined) {
-      const assigneeVal = req.body.assignedTo && String(req.body.assignedTo).trim() !== "" ? req.body.assignedTo : null;
-      setIf("assignedTo", assigneeVal);
+      const nextList = extractIdList(req.body.assignedTo).filter(
+        (id) => id.trim() !== "",
+      );
+      const nextKey = [...nextList].sort().join(",");
+      if (nextKey !== prevAssigneeKey && !isAdmin(req)) {
+        res
+          .status(403)
+          .json({ message: "Only Admins can reassign tasks" });
+        return;
+      }
+      if (nextKey !== prevAssigneeKey) {
+        tracked.push({
+          field: "assignedTo",
+          from: prevAssigneeKey || null,
+          to: nextKey || null,
+        });
+        (task as any).assignedTo = nextList;
+      }
     }
+
+    const prevProjectId = extractRelationId(task.projectId);
+    const prevSprintId = extractRelationId(task.sprintId);
+    const prevTeamId = extractRelationId(task.teamId);
+
     if (req.body.todoCheckList !== undefined)
       task.todoCheckList = req.body.todoCheckList;
-    if (req.body.projectId !== undefined) task.projectId = req.body.projectId;
+
+    const projectSent = req.body.projectId !== undefined;
+    const sprintSent = req.body.sprintId !== undefined;
+    if (projectSent || sprintSent || req.body.teamId !== undefined) {
+      const nextProjectArg = projectSent
+        ? req.body.projectId || ""
+        : prevProjectId;
+      const projectChanged = projectSent && nextProjectArg !== prevProjectId;
+      const nextSprintArg = sprintSent
+        ? req.body.sprintId || ""
+        : projectChanged
+          ? ""
+          : prevSprintId;
+      const nextTeamArg =
+        req.body.teamId !== undefined ? req.body.teamId || "" : prevTeamId;
+
+      if (task.parentTaskId && projectChanged) {
+        res.status(400).json({
+          message:
+            "Subtask project cannot be changed independently of its parent task",
+        });
+        return;
+      }
+
+      const resolved = await resolveTaskProjectAndSprintRelations({
+        parentTaskId: task.parentTaskId ? String(task.parentTaskId) : undefined,
+        projectId: nextProjectArg || null,
+        sprintId: nextSprintArg || null,
+        teamId: nextTeamArg || null,
+      });
+
+      if (projectSent || (sprintSent && resolved.projectId)) {
+        (task as any).projectId = resolved.projectId || undefined;
+      }
+      if (sprintSent || projectChanged) {
+        (task as any).sprintId = resolved.sprintId || undefined;
+      }
+      if (req.body.teamId !== undefined) {
+        (task as any).teamId = resolved.teamId || undefined;
+      }
+    }
+
     if (req.body.goalIds !== undefined) task.goalIds = req.body.goalIds;
     if (req.body.tags !== undefined) task.tags = req.body.tags;
     if (req.body.category !== undefined) setIf("category", req.body.category);
@@ -408,7 +468,6 @@ const updateTask = async (req: AuthRequest, res: Response): Promise<void> => {
     if (req.body.blockersText !== undefined)
       task.blockersText = req.body.blockersText;
     if (req.body.progress !== undefined) setIf("progress", req.body.progress);
-    if (req.body.sprintId !== undefined) task.sprintId = req.body.sprintId;
     if (req.body.sortOrder !== undefined) task.sortOrder = req.body.sortOrder;
     if (req.body.recurrence !== undefined) {
       task.recurrence = req.body.recurrence;
@@ -417,9 +476,45 @@ const updateTask = async (req: AuthRequest, res: Response): Promise<void> => {
 
     const updatedTask = await task.save();
 
+    const newProjectId = extractRelationId(updatedTask.projectId);
+    const newSprintId = extractRelationId(updatedTask.sprintId);
+    const newTeamId = extractRelationId(updatedTask.teamId);
+
+    // Cascade Project/Sprint/Team changes from a parent task down to its subtasks
+    if (!updatedTask.parentTaskId) {
+      const childSet: Record<string, unknown> = {};
+      const childUnset: Record<string, string> = {};
+      if (newProjectId !== prevProjectId) {
+        if (newProjectId) childSet.projectId = newProjectId;
+        else childUnset.projectId = "";
+      }
+      if (newSprintId !== prevSprintId) {
+        if (newSprintId) childSet.sprintId = newSprintId;
+        else childUnset.sprintId = "";
+      }
+      if (newTeamId !== prevTeamId) {
+        if (newTeamId) childSet.teamId = newTeamId;
+        else childUnset.teamId = "";
+      }
+      if (Object.keys(childSet).length > 0 || Object.keys(childUnset).length > 0) {
+        const childOp: Record<string, unknown> = {};
+        if (Object.keys(childSet).length > 0) childOp.$set = childSet;
+        if (Object.keys(childUnset).length > 0) childOp.$unset = childUnset;
+        await Task.updateMany({ parentTaskId: updatedTask._id }, childOp);
+      }
+      if (prevProjectId && newProjectId !== prevProjectId) {
+        const childTasks = await Task.find({ parentTaskId: updatedTask._id }).select("_id");
+        const movedIds = [updatedTask._id, ...childTasks.map((c) => c._id)];
+        await Milestone.updateMany(
+          { projectId: prevProjectId, taskIds: { $in: movedIds } },
+          { $pull: { taskIds: { $in: movedIds } } },
+        );
+      }
+    }
+
     for (const t of tracked) {
+      if (t.field === "assignedTo") continue;
       await logTaskActivity({
-        orgId: req.orgId,
         taskId: task._id,
         actorId: req.user._id,
         action: "updated",
@@ -429,38 +524,38 @@ const updateTask = async (req: AuthRequest, res: Response): Promise<void> => {
       });
     }
 
-    const newAssignee = updatedTask.assignedTo ? String(updatedTask.assignedTo) : null;
-    if (newAssignee !== prevAssignee) {
+    const nextAssignees = extractIdList(updatedTask.assignedTo);
+    const nextAssigneeKey = [...nextAssignees].sort().join(",");
+    if (nextAssigneeKey !== prevAssigneeKey) {
       await logTaskActivity({
-        orgId: req.orgId,
         taskId: task._id,
         actorId: req.user._id,
-        action: newAssignee ? "assignee_changed" : "unassigned",
-        from: prevAssignee,
-        to: newAssignee,
+        action: nextAssignees.length > 0 ? "assignee_changed" : "unassigned",
+        from: prevAssigneeKey || null,
+        to: nextAssigneeKey || null,
       });
-      if (newAssignee) {
-        await notifyUser({
-          orgId: String(req.orgId),
-          userId: newAssignee,
+      if (nextAssignees.length > 0) {
+        await notifyMany(nextAssignees, {
           type: "task_assigned",
           title: "Task assigned to you",
           message: `You were assigned "${updatedTask.title}"`,
-          link: `/user/task/${updatedTask._id}`,
+          link: `/tasks/${updatedTask._id}`,
           actorId: String(req.user._id),
           meta: { taskId: String(updatedTask._id) },
         });
       }
     }
 
-    if (req.body.status && req.body.status !== prevStatus && newAssignee) {
-      await notifyUser({
-        orgId: String(req.orgId),
-        userId: newAssignee,
+    if (
+      req.body.status &&
+      req.body.status !== prevStatus &&
+      nextAssignees.length > 0
+    ) {
+      await notifyMany(nextAssignees, {
         type: "task_status_changed",
         title: "Task status updated",
         message: `"${updatedTask.title}" is now ${updatedTask.status}`,
-        link: `/user/task/${updatedTask._id}`,
+        link: `/tasks/${updatedTask._id}`,
         actorId: String(req.user._id),
         meta: { taskId: String(updatedTask._id) },
       });
@@ -469,52 +564,55 @@ const updateTask = async (req: AuthRequest, res: Response): Promise<void> => {
     if (req.body.description !== undefined || req.body.title !== undefined) {
       const mentioned = await resolveMentions(
         `${updatedTask.title} ${updatedTask.description || ""}`,
-        String(req.orgId),
       );
       if (mentioned.length > 0) {
         await notifyMany(mentioned, {
-          orgId: String(req.orgId),
           type: "mention",
           title: "You were mentioned in a task",
           message: `${req.user.name || "Someone"} mentioned you in "${updatedTask.title}"`,
-          link: `/user/task/${updatedTask._id}`,
+          link: `/tasks/${updatedTask._id}`,
           actorId: String(req.user._id),
           meta: { taskId: String(updatedTask._id) },
         });
       }
     }
 
-    broadcastTaskUpdate(String(req.orgId), {
+    const populatedUpdated = await Task.findById(updatedTask._id).populate(
+      TASK_RELATIONS_POPULATE,
+    );
+    const enrichedUpdated = enrichTaskProgress(populatedUpdated || updatedTask);
+
+    broadcastTaskUpdate({
       taskId: String(updatedTask._id),
       action: "updated",
-      task: updatedTask,
+      task: enrichedUpdated,
     });
 
     if (updatedTask.parentTaskId) {
       await rollupParentProgress(String(updatedTask.parentTaskId));
     }
 
-    if (req.orgId) {
-      if (req.body.status && req.body.status !== prevStatus) {
-        await runAutomations({
-          orgId: req.orgId,
-          trigger: "task_status_changed",
-          task: updatedTask,
-        });
-      }
-      if (updatedTask.status === "Completed" && prevStatus !== "Completed") {
-        await runAutomations({
-          orgId: req.orgId,
-          trigger: "task_completed",
-          task: updatedTask,
-        });
-      }
+    if (req.body.status && req.body.status !== prevStatus) {
+      await runAutomations({
+        trigger: "task_status_changed",
+        task: populatedUpdated || updatedTask,
+      });
+    }
+    if (updatedTask.status === "Completed" && prevStatus !== "Completed") {
+      await runAutomations({
+        trigger: "task_completed",
+        task: populatedUpdated || updatedTask,
+      });
     }
 
     res
       .status(200)
-      .json({ message: "Task updated successfully", data: updatedTask });
+      .json({ message: "Task updated successfully", data: enrichedUpdated });
   } catch (error: any) {
+    if (error instanceof RelationError) {
+      res.status(error.statusCode).json({ message: error.message });
+      return;
+    }
     res.status(500).json({ message: error.message });
   }
 };
@@ -524,21 +622,24 @@ const updateTaskStatus = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
 
-    const task = await Task.findOne({ _id: req.params.id, orgId: req.orgId });
-
+    const task = await Task.findById(req.params.id);
     if (!task) {
       res.status(404).json({ message: "Task not found" });
       return;
     }
 
-    const isAssigned = Boolean(task.assignedTo && task.assignedTo.toString() === req.user._id.toString());
+    const userIdStr = String(req.user._id);
+    const isParticipant =
+      extractIdList(task.assignedTo).includes(userIdStr) ||
+      extractIdList(task.collaborators).includes(userIdStr) ||
+      extractIdList(task.createdBy).includes(userIdStr);
 
-    if (!isAssigned && !isOrgElevated(req.membershipRole)) {
+    if (!isParticipant && !isAdmin(req)) {
       res
         .status(403)
         .json({ message: "You are not authorized to update this task" });
@@ -558,7 +659,6 @@ const updateTaskStatus = async (
     const updatedTask = await task.save();
 
     await logTaskActivity({
-      orgId: req.orgId,
       taskId: task._id,
       actorId: req.user._id,
       action: "status_changed",
@@ -567,21 +667,27 @@ const updateTaskStatus = async (
       to: updatedTask.status,
     });
 
-    if (prevStatus !== updatedTask.status && updatedTask.assignedTo) {
-      await notifyUser({
-        orgId: String(req.orgId),
-        userId: String(updatedTask.assignedTo),
-        type: "task_status_changed",
-        title: "Task status updated",
-        message: `"${updatedTask.title}" is now ${updatedTask.status}`,
-        link: `/user/task/${updatedTask._id}`,
-        actorId: String(req.user._id),
-        meta: { taskId: String(updatedTask._id) },
-      });
-      broadcastTaskUpdate(String(req.orgId), {
+    const assigneeIds = extractIdList(updatedTask.assignedTo);
+    const populatedStatusTask = await Task.findById(updatedTask._id).populate(
+      TASK_RELATIONS_POPULATE,
+    );
+    const enrichedStatusTask = enrichTaskProgress(populatedStatusTask || updatedTask);
+
+    if (prevStatus !== updatedTask.status) {
+      if (assigneeIds.length > 0) {
+        await notifyMany(assigneeIds, {
+          type: "task_status_changed",
+          title: "Task status updated",
+          message: `"${updatedTask.title}" is now ${updatedTask.status}`,
+          link: `/tasks/${updatedTask._id}`,
+          actorId: String(req.user._id),
+          meta: { taskId: String(updatedTask._id) },
+        });
+      }
+      broadcastTaskUpdate({
         taskId: String(updatedTask._id),
         action: "status_changed",
-        task: updatedTask,
+        task: enrichedStatusTask,
       });
     }
 
@@ -589,24 +695,20 @@ const updateTaskStatus = async (
       await rollupParentProgress(String(updatedTask.parentTaskId));
     }
 
-    if (req.orgId) {
+    await runAutomations({
+      trigger: "task_status_changed",
+      task: populatedStatusTask || updatedTask,
+    });
+    if (updatedTask.status === "Completed") {
       await runAutomations({
-        orgId: req.orgId,
-        trigger: "task_status_changed",
-        task: updatedTask,
+        trigger: "task_completed",
+        task: populatedStatusTask || updatedTask,
       });
-      if (updatedTask.status === "Completed") {
-        await runAutomations({
-          orgId: req.orgId,
-          trigger: "task_completed",
-          task: updatedTask,
-        });
-      }
     }
 
     res
       .status(200)
-      .json({ message: "Task status updated successfully", data: updatedTask });
+      .json({ message: "Task status updated successfully", data: enrichedStatusTask });
   } catch (error: any) {
     res.status(500).json({ message: error.message });
   }
@@ -617,51 +719,49 @@ const updateTaskAssignee = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
 
-    const task = await Task.findOne({ _id: req.params.id, orgId: req.orgId });
-
+    const task = await Task.findById(req.params.id);
     if (!task) {
       res.status(404).json({ message: "Task not found" });
       return;
     }
 
-    if (!isOrgElevated(req.membershipRole)) {
-      res.status(403).json({ message: "Only admins can reassign tasks" });
+    if (!isAdmin(req)) {
+      res.status(403).json({ message: "Only Admins can reassign tasks" });
       return;
     }
 
-    const { assignedTo } = req.body;
-    const assigneeVal = assignedTo && String(assignedTo).trim() !== "" ? assignedTo : null;
-    const prev = task.assignedTo ? String(task.assignedTo) : null;
-    task.assignedTo = assigneeVal;
+    const nextAssignees = extractIdList(req.body.assignedTo).filter(
+      (id) => id.trim() !== "",
+    );
+    const prev = extractIdList(task.assignedTo).join(",") || null;
+    (task as any).assignedTo = nextAssignees;
     const updatedTask = await task.save();
 
     await logTaskActivity({
-      orgId: req.orgId,
       taskId: task._id,
       actorId: req.user._id,
-      action: assigneeVal ? "assignee_changed" : "unassigned",
+      action: nextAssignees.length > 0 ? "assignee_changed" : "unassigned",
       from: prev,
-      to: assigneeVal ? String(assigneeVal) : null,
+      to: nextAssignees.join(",") || null,
     });
 
-    if (assigneeVal) {
-      await notifyUser({
-        orgId: String(req.orgId),
-        userId: String(assigneeVal),
+    if (nextAssignees.length > 0) {
+      await notifyMany(nextAssignees, {
         type: "task_assigned",
         title: "Task assigned to you",
         message: `You were assigned "${task.title}"`,
-        link: `/user/task/${task._id}`,
+        link: `/tasks/${task._id}`,
         actorId: String(req.user._id),
         meta: { taskId: String(task._id) },
       });
     }
-    broadcastTaskUpdate(String(req.orgId), {
+
+    broadcastTaskUpdate({
       taskId: String(task._id),
       action: "assignee_changed",
       task: updatedTask,
@@ -680,21 +780,25 @@ const updateTaskCheckList = async (
   res: Response,
 ): Promise<void> => {
   try {
-    const { todoCheckList } = req.body;
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
 
-    const task = await Task.findOne({ _id: req.params.id, orgId: req.orgId });
-
+    const { todoCheckList } = req.body;
+    const task = await Task.findById(req.params.id);
     if (!task) {
       res.status(404).json({ message: "Task not found" });
       return;
     }
 
-    const isAssigned = Boolean(task.assignedTo && task.assignedTo.toString() === req.user._id.toString());
-    if (!isAssigned && !isOrgElevated(req.membershipRole)) {
+    const userIdStr = String(req.user._id);
+    const isParticipant =
+      extractIdList(task.assignedTo).includes(userIdStr) ||
+      extractIdList(task.collaborators).includes(userIdStr) ||
+      extractIdList(task.createdBy).includes(userIdStr);
+
+    if (!isParticipant && !isAdmin(req)) {
       res
         .status(403)
         .json({ message: "You are not authorized to update this task" });
@@ -724,13 +828,12 @@ const updateTaskCheckList = async (
     }
 
     await task.save();
-    const updatedTask = await Task.findOne({
-      _id: req.params.id,
-      orgId: req.orgId,
-    }).populate("assignedTo", "name email profileImageUrl");
+    const updatedTask = await Task.findById(req.params.id).populate(
+      "assignedTo",
+      "name email profileImageUrl",
+    );
 
     await logTaskActivity({
-      orgId: req.orgId,
       taskId: task._id,
       actorId: req.user._id,
       action: "checklist_updated",
@@ -740,19 +843,15 @@ const updateTaskCheckList = async (
       await rollupParentProgress(String(task.parentTaskId));
     }
 
-    if (req.orgId) {
+    await runAutomations({
+      trigger: "task_status_changed",
+      task: updatedTask || task,
+    });
+    if (task.progress === 100 && totalCount > 0) {
       await runAutomations({
-        orgId: req.orgId,
-        trigger: "task_status_changed",
+        trigger: "task_completed",
         task: updatedTask || task,
       });
-      if (task.progress === 100 && totalCount > 0) {
-        await runAutomations({
-          orgId: req.orgId,
-          trigger: "task_completed",
-          task: updatedTask || task,
-        });
-      }
     }
 
     res.status(200).json({
@@ -770,13 +869,12 @@ const updateTaskCheckList = async (
 
 const deleteTask = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
 
-    const task = await Task.findOne({ _id: req.params.id, orgId: req.orgId });
-
+    const task = await Task.findById(req.params.id);
     if (!task) {
       res.status(404).json({ message: "Task not found" });
       return;
@@ -790,19 +888,13 @@ const deleteTask = async (req: AuthRequest, res: Response): Promise<void> => {
     const parentId = task.parentTaskId ? String(task.parentTaskId) : null;
 
     await logTaskActivity({
-      orgId: req.orgId,
       taskId: task._id,
       actorId: req.user._id,
       action: "deleted",
     });
 
-    await Task.deleteMany({ parentTaskId: task._id, orgId: req.orgId });
+    await cleanupDeletedTaskRelations([task._id]);
     await task.deleteOne();
-
-    await Dependency.deleteMany({
-      orgId: req.orgId,
-      $or: [{ fromTaskId: task._id }, { toTaskId: task._id }],
-    });
 
     if (parentId) {
       await rollupParentProgress(parentId);
@@ -819,14 +911,18 @@ const uploadTaskAttachment = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
 
-    const task = await Task.findOne({ _id: req.params.id, orgId: req.orgId });
+    const task = await Task.findById(req.params.id);
     if (!task) {
       res.status(404).json({ message: "Task not found" });
+      return;
+    }
+    if (!(await canAccessTask(req, task))) {
+      res.status(403).json({ message: "Access denied to modify attachments" });
       return;
     }
 
@@ -847,7 +943,6 @@ const uploadTaskAttachment = async (
     await task.save();
 
     await logTaskActivity({
-      orgId: req.orgId,
       taskId: task._id,
       actorId: req.user._id,
       action: "attachment_added",
@@ -869,14 +964,18 @@ const deleteTaskAttachment = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
 
-    const task = await Task.findOne({ _id: req.params.id, orgId: req.orgId });
+    const task = await Task.findById(req.params.id);
     if (!task) {
       res.status(404).json({ message: "Task not found" });
+      return;
+    }
+    if (!(await canAccessTask(req, task))) {
+      res.status(403).json({ message: "Access denied to modify attachments" });
       return;
     }
 
@@ -895,7 +994,6 @@ const deleteTaskAttachment = async (
     await task.save();
 
     await logTaskActivity({
-      orgId: req.orgId,
       taskId: task._id,
       actorId: req.user._id,
       action: "attachment_removed",
@@ -910,21 +1008,13 @@ const deleteTaskAttachment = async (
 
 const listSubtasks = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const parent = await Task.findOne({ _id: req.params.id, orgId: req.orgId });
+    const parent = await Task.findById(req.params.id);
     if (!parent) {
       res.status(404).json({ message: "Task not found" });
       return;
     }
 
-    const subtasks = await Task.find({
-      orgId: req.orgId,
-      parentTaskId: req.params.id,
-    })
+    const subtasks = await Task.find({ parentTaskId: req.params.id })
       .sort({ sortOrder: 1, createdAt: 1 })
       .populate("assignedTo", "name email profileImageUrl");
 
@@ -939,11 +1029,6 @@ const reorderSubtasks = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
     const { orderedIds } = req.body;
     if (!Array.isArray(orderedIds)) {
       res.status(400).json({ message: "orderedIds array is required" });
@@ -953,16 +1038,15 @@ const reorderSubtasks = async (
     await Promise.all(
       orderedIds.map((id: string, index: number) =>
         Task.updateOne(
-          { _id: id, orgId: req.orgId, parentTaskId: req.params.id },
+          { _id: id, parentTaskId: req.params.id },
           { sortOrder: index },
         ),
       ),
     );
 
-    const subtasks = await Task.find({
-      orgId: req.orgId,
-      parentTaskId: req.params.id,
-    }).sort({ sortOrder: 1 });
+    const subtasks = await Task.find({ parentTaskId: req.params.id }).sort({
+      sortOrder: 1,
+    });
 
     res.status(200).json({ message: "Subtasks reordered", data: subtasks });
   } catch (error: any) {
@@ -970,110 +1054,113 @@ const reorderSubtasks = async (
   }
 };
 
-const getDashboardTasks = async (
-  req: AuthRequest,
-  res: Response,
-): Promise<void> => {
-  try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
+async function buildDashboardSummary(userIdFilter?: any) {
+  const baseScope: Record<string, any> = {};
+  if (userIdFilter) baseScope.assignedTo = userIdFilter;
 
-    const orgId = req.orgId;
-    const topLevelFilter = { orgId, parentTaskId: { $exists: false } };
-    const allTasks = await Task.countDocuments(topLevelFilter);
-    const pendingTasks = await Task.countDocuments({
-      ...topLevelFilter,
-      status: "Pending",
-    });
-    const completedTasks = await Task.countDocuments({
-      ...topLevelFilter,
-      status: "Completed",
-    });
-    const overdueTasks = await Task.countDocuments({
+  const topLevelFilter: Record<string, any> = {
+    ...baseScope,
+    parentTaskId: { $exists: false },
+  };
+
+  const now = new Date();
+  const startOfToday = new Date(now);
+  startOfToday.setHours(0, 0, 0, 0);
+  const endOfToday = new Date(now);
+  endOfToday.setHours(23, 59, 59, 999);
+
+  const [
+    allTasks,
+    pendingTasks,
+    completedTasks,
+    overdueTasks,
+    dueTodayTasks,
+    taskDistributionRaw,
+    taskPriorityRaw,
+    recentTasks,
+    recentCompletedTasks,
+  ] = await Promise.all([
+    Task.countDocuments(topLevelFilter),
+    Task.countDocuments({ ...topLevelFilter, status: "Pending" }),
+    Task.countDocuments({ ...topLevelFilter, status: "Completed" }),
+    Task.countDocuments({
       ...topLevelFilter,
       status: { $ne: "Completed" },
-      dueDate: { $lt: new Date() },
-    });
-
-    const tasksStatus = ["Pending", "In Progress", "In Review", "Completed"];
-    const taskDistributionRaw = await Task.aggregate([
-      {
-        $match: topLevelFilter,
-      },
-      {
-        $group: {
-          _id: "$status",
-          count: { $sum: 1 },
-        },
-      },
+      dueDate: { $lt: now },
+    }),
+    Task.countDocuments({
+      ...topLevelFilter,
+      status: { $ne: "Completed" },
+      dueDate: { $gte: startOfToday, $lte: endOfToday },
+    }),
+    Task.aggregate([
+      { $match: topLevelFilter },
+      { $group: { _id: "$status", count: { $sum: 1 } } },
       { $sort: { count: -1 } },
-    ]);
-
-    const taskDistribution: Record<string, number> = tasksStatus.reduce(
-      (acc: Record<string, number>, status) => {
-        const formattedKey = status.toLowerCase().replace(/\s+/g, "_");
-        const count =
-          taskDistributionRaw.find((item: any) => item._id === status)?.count ||
-          0;
-        acc[formattedKey] = count;
-        return acc;
-      },
-      {},
-    );
-    taskDistribution["all"] = allTasks;
-
-    const taskPriority = ["Low", "Medium", "High"];
-    const taskPriorityRaw = await Task.aggregate([
-      {
-        $match: topLevelFilter,
-      },
-      {
-        $group: {
-          _id: "$priority",
-          count: { $sum: 1 },
-        },
-      },
+    ]),
+    Task.aggregate([
+      { $match: topLevelFilter },
+      { $group: { _id: "$priority", count: { $sum: 1 } } },
       { $sort: { count: -1 } },
-    ]);
-
-    const taskPriorityLevels: Record<string, number> = taskPriority.reduce(
-      (acc: Record<string, number>, priority) => {
-        acc[priority.toLowerCase().replace(/\s+/g, "_")] =
-          taskPriorityRaw.find((item: any) => item._id === priority)?.count ||
-          0;
-        return acc;
-      },
-      {},
-    );
-
-    const recentTasks = await Task.find({ orgId: req.orgId })
+    ]),
+    Task.find(baseScope)
       .sort({ createdAt: -1 })
       .limit(10)
       .select("title status priority dueDate createdAt parentTaskId")
-      .populate("parentTaskId", "title status priority");
-
-    const recentCompletedTasks = await Task.find({ orgId: req.orgId, status: "Completed" })
+      .populate("parentTaskId", "title status priority"),
+    Task.find({ ...baseScope, status: "Completed" })
       .sort({ createdAt: -1 })
       .limit(10)
       .select("title status priority dueDate assignedTo createdAt parentTaskId")
-      .populate("parentTaskId", "title status priority");
+      .populate("parentTaskId", "title status priority"),
+  ]);
 
-    res.status(200).json({
-      statistics: {
-        allTasks,
-        pendingTasks,
-        completedTasks,
-        overdueTasks,
-      },
-      charts: {
-        taskDistribution,
-        taskPriorityLevels,
-      },
-      recentTasks,
-      recentCompletedTasks,
-    });
+  const tasksStatus = ["Pending", "In Progress", "In Review", "Completed"];
+  const taskDistribution: Record<string, number> = tasksStatus.reduce(
+    (acc: Record<string, number>, status) => {
+      const formattedKey = status.toLowerCase().replace(/\s+/g, "_");
+      acc[formattedKey] =
+        taskDistributionRaw.find((item: any) => item._id === status)?.count || 0;
+      return acc;
+    },
+    {},
+  );
+  taskDistribution["all"] = allTasks;
+
+  const taskPriority = ["Low", "Medium", "High", "Critical"];
+  const taskPriorityLevels: Record<string, number> = taskPriority.reduce(
+    (acc: Record<string, number>, priority) => {
+      acc[priority.toLowerCase().replace(/\s+/g, "_")] =
+        taskPriorityRaw.find((item: any) => item._id === priority)?.count || 0;
+      return acc;
+    },
+    {},
+  );
+
+  return {
+    statistics: {
+      allTasks,
+      pendingTasks,
+      completedTasks,
+      overdueTasks,
+      dueTodayTasks,
+    },
+    charts: {
+      taskDistribution,
+      taskPriorityLevels,
+    },
+    recentTasks,
+    recentCompletedTasks,
+  };
+}
+
+const getDashboardTasks = async (
+  _req: AuthRequest,
+  res: Response,
+): Promise<void> => {
+  try {
+    const payload = await buildDashboardSummary();
+    res.status(200).json(payload);
   } catch (error: any) {
     res.status(500).json({ message: error.message });
   }
@@ -1084,102 +1171,97 @@ const getUserDashboardTasks = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
 
-    const orgId = req.orgId;
-    const topLevelFilter = { orgId, assignedTo: req.user._id, parentTaskId: { $exists: false } };
-    const allTasks = await Task.countDocuments(topLevelFilter);
-    const pendingTasks = await Task.countDocuments({
-      ...topLevelFilter,
-      status: "Pending",
-    });
-    const completedTasks = await Task.countDocuments({
-      ...topLevelFilter,
-      status: "Completed",
-    });
-    const overdueTasks = await Task.countDocuments({
-      ...topLevelFilter,
-      status: { $ne: "Completed" },
-      dueDate: { $lt: new Date() },
-    });
+    const payload = await buildDashboardSummary(req.user._id);
+    res.status(200).json(payload);
+  } catch (error: any) {
+    res.status(500).json({ message: error.message });
+  }
+};
 
-    const tasksStatus = ["Pending", "In Progress", "In Review", "Completed"];
-    const taskDistributionRaw = await Task.aggregate([
-      {
-        $match: topLevelFilter,
-      },
-      {
-        $group: { _id: "$status", count: { $sum: 1 } },
-      },
-      { $sort: { count: -1 } },
-    ]);
+const bulkUpdateTasks = async (
+  req: AuthRequest,
+  res: Response,
+): Promise<void> => {
+  try {
+    const { taskIds, action, updates } = req.body as {
+      taskIds?: string[];
+      action?: "update" | "delete";
+      updates?: {
+        status?: string;
+        priority?: string;
+        assignedTo?: string | null;
+        sprintId?: string | null;
+        teamId?: string | null;
+      };
+    };
 
-    const taskDistribution: Record<string, number> = tasksStatus.reduce(
-      (acc: Record<string, number>, status) => {
-        const formattedKey = status.toLowerCase().replace(/\s+/g, "_");
-        const count =
-          taskDistributionRaw.find((item: any) => item._id === status)?.count ||
-          0;
-        acc[formattedKey] = count;
-        return acc;
-      },
-      {},
-    );
-    taskDistribution["all"] = allTasks;
+    if (!Array.isArray(taskIds) || taskIds.length === 0) {
+      res.status(400).json({ message: "taskIds must be a non-empty array" });
+      return;
+    }
 
-    const taskPriority = ["Low", "Medium", "High"];
-    const taskPriorityRaw = await Task.aggregate([
-      {
-        $match: topLevelFilter,
-      },
-      {
-        $group: { _id: "$priority", count: { $sum: 1 } },
-      },
-      { $sort: { count: -1 } },
-    ]);
+    if (action === "delete") {
+      if (!isAdmin(req)) {
+        res.status(403).json({ message: "Admin privileges required for bulk delete" });
+        return;
+      }
+      await cleanupDeletedTaskRelations(taskIds);
+      const result = await Task.deleteMany({ _id: { $in: taskIds } });
+      res.status(200).json({
+        message: `Deleted ${result.deletedCount} task(s)`,
+        affectedCount: result.deletedCount,
+      });
+      return;
+    }
 
-    const taskPriorityLevels: Record<string, number> = taskPriority.reduce(
-      (acc: Record<string, number>, priority) => {
-        acc[priority.toLowerCase().replace(/\s+/g, "_")] =
-          taskPriorityRaw.find((item: any) => item._id === priority)?.count ||
-          0;
-        return acc;
-      },
-      {},
-    );
+    if (!isAdmin(req)) {
+      res.status(403).json({ message: "Admin privileges required for bulk update" });
+      return;
+    }
 
-    const userTaskFilter = { orgId, assignedTo: req.user._id };
-    const recentTasks = await Task.find(userTaskFilter)
-      .sort({ createdAt: -1 })
-      .limit(10)
-      .select("title status priority dueDate createdAt parentTaskId")
-      .populate("parentTaskId", "title status priority");
+    const setFields: Record<string, unknown> = {};
+    const unsetFields: Record<string, string> = {};
 
-    const recentCompletedTasks = await Task.find({
-      ...userTaskFilter,
-      status: "Completed",
-    })
-      .sort({ createdAt: -1 })
-      .limit(10)
-      .select("title status priority dueDate assignedTo createdAt parentTaskId")
-      .populate("parentTaskId", "title status priority");
+    if (updates?.status) {
+      setFields.status = updates.status;
+      if (updates.status === "Completed") setFields.progress = 100;
+      else if (updates.status === "Pending") setFields.progress = 0;
+    }
+    if (updates?.priority) setFields.priority = updates.priority;
+    if (updates?.assignedTo !== undefined) {
+      setFields.assignedTo = updates.assignedTo ? [updates.assignedTo] : [];
+    }
+    if (updates?.sprintId !== undefined) {
+      if (updates.sprintId) setFields.sprintId = updates.sprintId;
+      else unsetFields.sprintId = "";
+    }
+    if (updates?.teamId !== undefined) {
+      if (updates.teamId) setFields.teamId = updates.teamId;
+      else unsetFields.teamId = "";
+    }
+
+    if (
+      Object.keys(setFields).length === 0 &&
+      Object.keys(unsetFields).length === 0
+    ) {
+      res.status(400).json({ message: "No updates specified" });
+      return;
+    }
+
+    const updateDoc: Record<string, unknown> = {};
+    if (Object.keys(setFields).length > 0) updateDoc.$set = setFields;
+    if (Object.keys(unsetFields).length > 0) updateDoc.$unset = unsetFields;
+
+    const result = await Task.updateMany({ _id: { $in: taskIds } }, updateDoc);
 
     res.status(200).json({
-      statistics: {
-        allTasks,
-        pendingTasks,
-        completedTasks,
-        overdueTasks,
-      },
-      charts: {
-        taskDistribution,
-        taskPriorityLevels,
-      },
-      recentTasks,
-      recentCompletedTasks,
+      message: `Updated ${result.modifiedCount} task(s)`,
+      affectedCount: result.modifiedCount,
     });
   } catch (error: any) {
     res.status(500).json({ message: error.message });
@@ -1201,4 +1283,5 @@ export {
   deleteTaskAttachment,
   listSubtasks,
   reorderSubtasks,
+  bulkUpdateTasks,
 };

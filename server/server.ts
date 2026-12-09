@@ -21,8 +21,6 @@ import goalRoutes from "./routes/goalRoutes.js";
 import dependencyRoutes from "./routes/dependencyRoutes.js";
 import workosRoutes from "./routes/workosRoutes.js";
 import automationRoutes from "./routes/automationRoutes.js";
-import orgMembershipRoutes from "./routes/orgMembershipRoutes.js";
-import orgRoutes from "./routes/orgRoutes.js";
 import timeEntryRoutes from "./routes/timeEntryRoutes.js";
 import taskTemplateRoutes from "./routes/taskTemplateRoutes.js";
 import sprintRoutes from "./routes/sprintRoutes.js";
@@ -30,23 +28,6 @@ import milestoneRoutes from "./routes/milestoneRoutes.js";
 import keyResultRoutes from "./routes/keyResultRoutes.js";
 import notificationRoutes from "./routes/notificationRoutes.js";
 import teamRoutes from "./routes/teamRoutes.js";
-import roleRoutes from "./routes/roleRoutes.js";
-// Enterprise Center disabled
-// import auditRoutes from "./routes/auditRoutes.js";
-
-// Phase 9 Routes (Enterprise Center) — disabled
-// import ssoRoutes from "./routes/ssoRoutes.js";
-// import billingRoutes from "./routes/billingRoutes.js";
-// import apiKeyRoutes from "./routes/apiKeyRoutes.js";
-// import integrationRoutes from "./routes/integrationRoutes.js";
-// import brandingRoutes from "./routes/brandingRoutes.js";
-// import complianceRoutes from "./routes/complianceRoutes.js";
-// import webhookRoutes from "./routes/webhookRoutes.js";
-
-// import { apiKeyAuth } from "./middleware/apiKeyAuth.js";
-// import { checkIpAllowlist } from "./middleware/ipAllowlist.js";
-
-import { runLegacyOrgMigration } from "./services/legacyMigration.js";
 import { startRecurringTasksJob } from "./jobs/recurringTasks.js";
 import { startNotificationJobs } from "./jobs/notificationJobs.js";
 import { startReportJobs } from "./jobs/reportJobs.js";
@@ -78,17 +59,13 @@ app.use(
   cors({
     origin: process.env.CLIENT_URL || "http://localhost:5173",
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allowedHeaders: ["Content-Type", "Authorization", "x-org-id", "x-api-key"],
+    allowedHeaders: ["Content-Type", "Authorization"],
     credentials: true,
   }),
 );
 
 app.use(express.json());
 app.use("/uploads", express.static(path.join(__dirname, "uploads")));
-
-// Enterprise Center disabled — API key auth & IP allowlist
-// app.use(apiKeyAuth as any);
-// app.use(checkIpAllowlist as any);
 
 app.use("/api/auth", authRoutes);
 app.use("/api/users", userRoutes);
@@ -99,8 +76,6 @@ app.use("/api/goals", goalRoutes);
 app.use("/api/dependencies", dependencyRoutes);
 app.use("/api/workos", workosRoutes);
 app.use("/api/automation", automationRoutes);
-app.use("/api/org-membership", orgMembershipRoutes);
-app.use("/api/orgs", orgRoutes);
 app.use("/api/time-entries", timeEntryRoutes);
 app.use("/api/task-templates", taskTemplateRoutes);
 app.use("/api/sprints", sprintRoutes);
@@ -108,18 +83,6 @@ app.use("/api/milestones", milestoneRoutes);
 app.use("/api/key-results", keyResultRoutes);
 app.use("/api/notifications", notificationRoutes);
 app.use("/api/teams", teamRoutes);
-app.use("/api/roles", roleRoutes);
-// Enterprise Center disabled
-// app.use("/api/audit-logs", auditRoutes);
-
-// Phase 9 Route Mounts (Enterprise Center) — disabled
-// app.use("/api/sso", ssoRoutes);
-// app.use("/api/billing", billingRoutes);
-// app.use("/api/api-keys", apiKeyRoutes);
-// app.use("/api/integrations", integrationRoutes);
-// app.use("/api/branding", brandingRoutes);
-// app.use("/api/compliance", complianceRoutes);
-// app.use("/api/webhooks", webhookRoutes);
 
 // Enhanced Health check endpoint
 app.get("/health", (_req, res) => {
@@ -173,7 +136,6 @@ const startServer = async () => {
       console.log("MongoDB disconnected"),
     );
 
-    await runLegacyOrgMigration();
     await ensureUploadsDir();
     startRecurringTasksJob();
     startNotificationJobs();

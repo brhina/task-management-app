@@ -1,22 +1,15 @@
-import { Response } from "express";
+import type { Response } from "express";
 import TaskTemplate from "../models/TaskTemplate.js";
 import Task from "../models/Task.js";
-import { AuthRequest } from "../middleware/authMiddleware.js";
+import type { AuthRequest } from "../middleware/authMiddleware.js";
 import { logTaskActivity } from "../services/activityLogger.js";
 
 export const listTemplates = async (
-  req: AuthRequest,
+  _req: AuthRequest,
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const templates = await TaskTemplate.find({ orgId: req.orgId }).sort({
-      name: 1,
-    });
+    const templates = await TaskTemplate.find({}).sort({ name: 1 });
     res.status(200).json({ message: "Templates fetched", data: templates });
   } catch (error: any) {
     res.status(500).json({ message: error.message });
@@ -28,15 +21,7 @@ export const getTemplate = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const template = await TaskTemplate.findOne({
-      _id: req.params.id,
-      orgId: req.orgId,
-    });
+    const template = await TaskTemplate.findById(req.params.id);
     if (!template) {
       res.status(404).json({ message: "Template not found" });
       return;
@@ -52,13 +37,12 @@ export const createTemplate = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
 
     const template = await TaskTemplate.create({
-      orgId: req.orgId,
       name: req.body.name,
       title: req.body.title,
       description: req.body.description,
@@ -82,15 +66,7 @@ export const updateTemplate = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const template = await TaskTemplate.findOne({
-      _id: req.params.id,
-      orgId: req.orgId,
-    });
+    const template = await TaskTemplate.findById(req.params.id);
     if (!template) {
       res.status(404).json({ message: "Template not found" });
       return;
@@ -122,15 +98,7 @@ export const deleteTemplate = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const template = await TaskTemplate.findOne({
-      _id: req.params.id,
-      orgId: req.orgId,
-    });
+    const template = await TaskTemplate.findById(req.params.id);
     if (!template) {
       res.status(404).json({ message: "Template not found" });
       return;
@@ -147,15 +115,12 @@ export const createTaskFromTemplate = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
 
-    const template = await TaskTemplate.findOne({
-      _id: req.params.id,
-      orgId: req.orgId,
-    });
+    const template = await TaskTemplate.findById(req.params.id);
     if (!template) {
       res.status(404).json({ message: "Template not found" });
       return;
@@ -165,7 +130,6 @@ export const createTaskFromTemplate = async (
     const dueDate = req.body.dueDate || new Date(Date.now() + 7 * 86400000);
 
     const task = await Task.create({
-      orgId: req.orgId,
       title: req.body.title || template.title,
       description: template.description,
       priority: template.priority,
@@ -188,7 +152,6 @@ export const createTaskFromTemplate = async (
     });
 
     await logTaskActivity({
-      orgId: req.orgId,
       taskId: task._id,
       actorId: req.user._id,
       action: "created_from_template",
@@ -206,19 +169,18 @@ export const saveTaskAsTemplate = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
 
-    const task = await Task.findOne({ _id: req.params.id, orgId: req.orgId });
+    const task = await Task.findById(req.params.id);
     if (!task) {
       res.status(404).json({ message: "Task not found" });
       return;
     }
 
     const template = await TaskTemplate.create({
-      orgId: req.orgId,
       name: req.body.name || `${task.title} Template`,
       title: task.title,
       description: task.description,

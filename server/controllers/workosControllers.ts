@@ -1,186 +1,142 @@
-import { Response } from "express";
+import type { Response } from "express";
+import mongoose from "mongoose";
 import InsightSnapshot from "../models/InsightSnapshot.js";
-import { AuthRequest } from "../middleware/authMiddleware.js";
+import Project from "../models/Project.js";
+import Task from "../models/Task.js";
+import User from "../models/User.js";
+import Dependency from "../models/Dependency.js";
 import {
-  buildOrgWorkosSummary,
-  buildProjectWorkosSummary,
-  buildUserWorkosSummary,
+  buildWorkosSummary,
+  type WorkosScopeType,
 } from "../services/workosSummary.js";
-import { isOrgOwnerRole } from "../constants/permissions.js";
+import { isAdmin, type AuthRequest } from "../middleware/authMiddleware.js";
+import { extractIdList } from "../utils/accessControl.js";
 
-async function maybeGetCachedSnapshot(params: {
-  orgId: any;
-  scopeType: "Org" | "Project" | "User";
-  scopeId: any;
-  maxAgeMs: number;
+async function getOrComputeSnapshot(params: {
+  scopeType: WorkosScopeType;
+  scopeId: mongoose.Types.ObjectId | null;
+  refresh: boolean;
+  maxAgeMinutes: number;
+  compute: () => Promise<Record<string, unknown>>;
 }) {
-  const cutoff = new Date(Date.now() - params.maxAgeMs);
-  return InsightSnapshot.findOne({
-    orgId: params.orgId,
+  if (!params.refresh) {
+    const latest = await InsightSnapshot.findOne({
+      scopeType: params.scopeType,
+      scopeId: params.scopeId,
+    }).sort({ computedAt: -1 });
+
+    if (latest) {
+      const ageMs = Date.now() - new Date(latest.computedAt).getTime();
+      if (ageMs <= params.maxAgeMinutes * 60 * 1000) {
+        return latest.payload;
+      }
+    }
+  }
+
+  const payload = await params.compute();
+  await InsightSnapshot.create({
     scopeType: params.scopeType,
     scopeId: params.scopeId,
-    computedAt: { $gte: cutoff },
-  }).sort({ computedAt: -1 });
+    computedAt: new Date(),
+    payload,
+  });
+  return payload;
 }
 
-export const getOrgSummary = async (
+/**
+ * GET /api/workos/summary?scope=all|project|user&targetId=...&refresh=true
+ * Unified WorkOS intelligence endpoint replacing duplicate org/project/user handlers.
+ */
+export const getWorkosSummary = async (
   req: AuthRequest,
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-    const orgId = req.orgId;
-    if (req.params.id !== "me" && String(req.params.id) !== String(orgId)) {
-      res
-        .status(403)
-        .json({ message: "Access denied. Organization mismatch." });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
 
-    if (!isOrgOwnerRole(req.membershipRole) && !req.permissions?.includes("org:manage")) {
-      const payload = await buildUserWorkosSummary({ orgId, userId: req.user._id });
+    const refresh = req.query.refresh === "true";
+    const maxAgeMinutes = Number(req.query.maxAgeMinutes || 5);
+    const scopeParam = String(req.query.scope || "all").toLowerCase();
+    const targetId = req.query.targetId ? String(req.query.targetId) : "";
+    const admin = isAdmin(req);
+
+    if (scopeParam === "project") {
+      if (!targetId || !mongoose.Types.ObjectId.isValid(targetId)) {
+        res.status(400).json({ message: "Valid targetId is required for project scope" });
+        return;
+      }
+
+      if (!admin) {
+        const proj = await Project.findById(targetId).select("ownerId");
+        const isOwner = proj && String(proj.ownerId) === String(req.user._id);
+        const hasTask = await Task.exists({
+          projectId: targetId,
+          $or: [
+            { assignedTo: req.user._id },
+            { createdBy: req.user._id },
+            { collaborators: req.user._id },
+          ],
+        });
+        if (!isOwner && !hasTask) {
+          res.status(403).json({ message: "Access denied for this project scope" });
+          return;
+        }
+      }
+
+      const projectObjId = new mongoose.Types.ObjectId(targetId);
+      const payload = await getOrComputeSnapshot({
+        scopeType: "Project",
+        scopeId: projectObjId,
+        refresh,
+        maxAgeMinutes,
+        compute: () =>
+          buildWorkosSummary({ scopeType: "Project", projectId: projectObjId }),
+      });
+      res.status(200).json({ message: "WorkOS project summary", data: payload });
+      return;
+    }
+
+    if (scopeParam === "user" || (!admin && scopeParam === "all")) {
+      const effectiveUserId =
+        targetId && admin ? targetId : String(req.user._id);
+      if (!admin && targetId && targetId !== String(req.user._id)) {
+        res
+          .status(403)
+          .json({ message: "Members can only inspect their own WorkOS scope" });
+        return;
+      }
+      if (!mongoose.Types.ObjectId.isValid(effectiveUserId)) {
+        res.status(400).json({ message: "Valid user targetId is required" });
+        return;
+      }
+
+      const userObjId = new mongoose.Types.ObjectId(effectiveUserId);
+      const payload = await getOrComputeSnapshot({
+        scopeType: "User",
+        scopeId: userObjId,
+        refresh,
+        maxAgeMinutes,
+        compute: () =>
+          buildWorkosSummary({ scopeType: "User", userId: userObjId }),
+      });
       res.status(200).json({ message: "WorkOS user summary", data: payload });
       return;
     }
 
-    const cached = await maybeGetCachedSnapshot({
-      orgId,
-      scopeType: "Org",
-      scopeId: orgId,
-      maxAgeMs: 60_000,
+    const payload = await getOrComputeSnapshot({
+      scopeType: "All",
+      scopeId: null,
+      refresh,
+      maxAgeMinutes,
+      compute: () => buildWorkosSummary({ scopeType: "All" }),
     });
-    if (cached) {
-      res
-        .status(200)
-        .json({ message: "WorkOS org summary (cached)", data: cached.payload });
-      return;
-    }
-
-    const payload = await buildOrgWorkosSummary({ orgId });
-    await InsightSnapshot.create({
-      orgId,
-      scopeType: "Org",
-      scopeId: orgId,
-      computedAt: new Date(),
-      payload,
-    });
-    res.status(200).json({ message: "WorkOS org summary", data: payload });
+    res.status(200).json({ message: "WorkOS summary", data: payload });
   } catch (error: any) {
-    res.status(500).json({ message: error.message });
-  }
-};
-
-export const getProjectSummary = async (
-  req: AuthRequest,
-  res: Response,
-): Promise<void> => {
-  try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-    const orgId = req.orgId;
-    const projectId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-
-    if (!isOrgOwnerRole(req.membershipRole) && !req.permissions?.includes("project:manage")) {
-      const Task = (await import("../models/Task.js")).default;
-      const Project = (await import("../models/Project.js")).default;
-      const proj = await Project.findOne({ _id: projectId, orgId }).select("ownerId");
-      const isOwner = proj && String(proj.ownerId) === String(req.user._id);
-      const hasTask = await Task.exists({
-        orgId,
-        projectId,
-        $or: [
-          { assignedTo: req.user._id },
-          { createdBy: req.user._id },
-          { collaborators: req.user._id },
-        ],
-      });
-      if (!isOwner && !hasTask) {
-        res.status(403).json({ message: "Access denied to this project summary" });
-        return;
-      }
-    }
-
-    const cached = await maybeGetCachedSnapshot({
-      orgId,
-      scopeType: "Project",
-      scopeId: projectId,
-      maxAgeMs: 60_000,
-    });
-    if (cached) {
-      res
-        .status(200)
-        .json({
-          message: "WorkOS project summary (cached)",
-          data: cached.payload,
-        });
-      return;
-    }
-
-    const payload = await buildProjectWorkosSummary({ orgId, projectId });
-    await InsightSnapshot.create({
-      orgId,
-      scopeType: "Project",
-      scopeId: projectId,
-      computedAt: new Date(),
-      payload,
-    });
-    res.status(200).json({ message: "WorkOS project summary", data: payload });
-  } catch (error: any) {
-    res.status(500).json({ message: error.message });
-  }
-};
-
-export const getUserSummary = async (
-  req: AuthRequest,
-  res: Response,
-): Promise<void> => {
-  try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-    const orgId = req.orgId;
-    const userId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-
-    if (!isOrgOwnerRole(req.membershipRole) && !req.permissions?.includes("member:manage")) {
-      if (String(userId) !== String(req.user._id)) {
-        res.status(403).json({ message: "Access denied to this user summary" });
-        return;
-      }
-    }
-
-    const cached = await maybeGetCachedSnapshot({
-      orgId,
-      scopeType: "User",
-      scopeId: userId,
-      maxAgeMs: 60_000,
-    });
-    if (cached) {
-      res
-        .status(200)
-        .json({
-          message: "WorkOS user summary (cached)",
-          data: cached.payload,
-        });
-      return;
-    }
-
-    const payload = await buildUserWorkosSummary({ orgId, userId });
-    await InsightSnapshot.create({
-      orgId,
-      scopeType: "User",
-      scopeId: userId,
-      computedAt: new Date(),
-      payload,
-    });
-    res.status(200).json({ message: "WorkOS user summary", data: payload });
-  } catch (error: any) {
-    res.status(500).json({ message: error.message });
+    const status = error.message === "Project not found" || error.message === "User not found" ? 404 : 500;
+    res.status(status).json({ message: error.message });
   }
 };
 
@@ -189,22 +145,18 @@ export const getWorkosScopes = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
-    const Project = (await import("../models/Project.js")).default;
-    const Task = (await import("../models/Task.js")).default;
-    const OrgMembership = (await import("../models/OrgMembership.js")).default;
 
-    let projectFilter: any = { orgId: req.orgId };
-    let memberFilter: any = { orgId: req.orgId, status: "Active" };
+    const admin = isAdmin(req);
+    let projectFilter: Record<string, unknown> = {};
+    let userFilter: Record<string, unknown> = {};
 
-    if (!isOrgOwnerRole(req.membershipRole)) {
-      memberFilter.userId = req.user._id;
-
+    if (!admin) {
+      userFilter = { _id: req.user._id };
       const userTasks = await Task.find({
-        orgId: req.orgId,
         $or: [
           { assignedTo: req.user._id },
           { createdBy: req.user._id },
@@ -213,27 +165,22 @@ export const getWorkosScopes = async (
       }).select("projectId");
       const projectIdsFromTasks = userTasks.map((t) => t.projectId).filter(Boolean);
 
-      projectFilter.$or = [
-        { ownerId: req.user._id },
-        ...(projectIdsFromTasks.length > 0 ? [{ _id: { $in: projectIdsFromTasks } }] : []),
-      ];
+      projectFilter = {
+        $or: [
+          { ownerId: req.user._id },
+          ...(projectIdsFromTasks.length > 0
+            ? [{ _id: { $in: projectIdsFromTasks } }]
+            : []),
+        ],
+      };
     }
 
-    const [projects, memberships] = await Promise.all([
+    const [projects, users] = await Promise.all([
       Project.find(projectFilter).select("_id name key status").sort({ name: 1 }),
-      OrgMembership.find(memberFilter)
-        .populate("userId", "name email")
-        .select("userId role capacityHoursPerWeek"),
+      User.find(userFilter)
+        .select("_id name email weeklyCapacityHours")
+        .sort({ name: 1 }),
     ]);
-
-    const members = memberships
-      .map((m: any) => ({
-        _id: String(m.userId?._id || ""),
-        name: m.userId?.name || "Team Member",
-        email: m.userId?.email || "",
-        capacityHoursPerWeek: m.capacityHoursPerWeek ?? 40,
-      }))
-      .filter((m) => m._id);
 
     res.status(200).json({
       message: "WorkOS scopes fetched",
@@ -244,7 +191,12 @@ export const getWorkosScopes = async (
           key: (p as any).key,
           status: p.status,
         })),
-        members,
+        members: users.map((u) => ({
+          _id: String(u._id),
+          name: u.name || "Team Member",
+          email: u.email || "",
+          weeklyCapacityHours: u.weeklyCapacityHours ?? 40,
+        })),
       },
     });
   } catch (error: any) {
@@ -257,93 +209,150 @@ export const executeWorkosAction = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
     const { actionType } = req.body;
-    const orgId = req.orgId;
-    const Task = (await import("../models/Task.js")).default;
 
-    // Invalidate cached snapshots for org
-    await InsightSnapshot.deleteMany({ orgId });
+    // Invalidate all cached snapshots after action mutates underlying tasks
+    await InsightSnapshot.deleteMany({});
 
     if (actionType === "triage_overdue") {
       const now = new Date();
       const overdueTasks = await Task.find({
-        orgId,
         status: { $ne: "Completed" },
         dueDate: { $lt: now },
       });
 
       let updatedCount = 0;
       for (const t of overdueTasks) {
-        const currentDue = new Date(t.dueDate);
-        const newDue = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
-        t.dueDate = newDue;
+        t.dueDate = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
         await t.save();
         updatedCount++;
       }
 
       res.status(200).json({
         success: true,
-        message: `Successfully triaged ${updatedCount} overdue tasks. Extended due dates by 3 days.`,
+        message: `Successfully triaged ${updatedCount} overdue task(s). Extended due dates by 3 days.`,
         updatedCount,
       });
       return;
     }
 
-    if (actionType === "unblock_dependencies" || actionType === "elevate_blockers") {
-      const blockedOrBottleneck = await Task.find({
-        orgId,
-        status: { $ne: "Completed" },
-        priority: { $in: ["Low", "Medium"] },
-      }).limit(5);
+    if (
+      actionType === "unblock_dependencies" ||
+      actionType === "elevate_blockers"
+    ) {
+      const deps = await Dependency.find({ status: "Active" }).lean();
+      const prereqIds = [...new Set(deps.map((d) => String(d.fromTaskId)))];
+      const candidates =
+        prereqIds.length > 0
+          ? await Task.find({
+              _id: { $in: prereqIds },
+              status: { $ne: "Completed" },
+              priority: { $in: ["Low", "Medium"] },
+            }).limit(10)
+          : await Task.find({
+              status: { $ne: "Completed" },
+              dueDate: { $lt: new Date() },
+              priority: { $in: ["Low", "Medium"] },
+            }).limit(5);
 
       let updatedCount = 0;
-      for (const t of blockedOrBottleneck) {
-        t.priority = "High";
+      const now = new Date();
+      for (const t of candidates) {
+        t.priority =
+          t.dueDate && new Date(t.dueDate) < now ? "Critical" : "High";
         await t.save();
         updatedCount++;
       }
 
       res.status(200).json({
         success: true,
-        message: `Elevated priority to High for ${updatedCount} key bottleneck tasks.`,
+        message:
+          prereqIds.length > 0
+            ? `Elevated priority for ${updatedCount} prerequisite task(s) blocking dependent work.`
+            : `Elevated priority for ${updatedCount} overdue bottleneck task(s).`,
         updatedCount,
       });
       return;
     }
 
     if (actionType === "rebalance_workload") {
-      const OrgMembership = (await import("../models/OrgMembership.js")).default;
-      const memberships = await OrgMembership.find({ orgId, status: "Active" }).populate(
-        "userId",
-        "name email"
+      const [users, openTasks] = await Promise.all([
+        User.find({}).select("_id name email weeklyCapacityHours").lean(),
+        Task.find({
+          status: { $ne: "Completed" },
+          parentTaskId: { $exists: false },
+        }).sort({ priority: 1, dueDate: -1 }),
+      ]);
+
+      const loadByUser = new Map<
+        string,
+        { name: string; cap: number; hours: number; movable: any[] }
+      >();
+      for (const u of users) {
+        loadByUser.set(String(u._id), {
+          name: u.name || "Member",
+          cap: u.weeklyCapacityHours || 40,
+          hours: 0,
+          movable: [],
+        });
+      }
+
+      for (const t of openTasks) {
+        const assigneeIds = extractIdList(t.assignedTo);
+        if (assigneeIds.length === 0) continue;
+        const perHours = (t.effortHours || 4) / assigneeIds.length;
+        for (const uid of assigneeIds) {
+          const entry = loadByUser.get(uid);
+          if (!entry) continue;
+          entry.hours += perHours;
+          if (
+            assigneeIds.length === 1 &&
+            t.status === "Pending" &&
+            t.priority !== "Critical"
+          ) {
+            entry.movable.push(t);
+          }
+        }
+      }
+
+      const sorted = [...loadByUser.entries()].sort(
+        (a, b) => a[1].hours / a[1].cap - b[1].hours / b[1].cap,
       );
 
-      // Find tasks assigned to high load assignees
-      const pendingTasks = await Task.find({
-        orgId,
-        status: "Pending",
-      }).limit(3);
-
       let updatedCount = 0;
-      if (memberships.length > 1 && pendingTasks.length > 0) {
-        // Shift first task to another member
-        const targetMember = memberships[memberships.length - 1]?.userId;
-        if (targetMember && pendingTasks[0]) {
-          pendingTasks[0].assignedTo = targetMember._id as any;
-          await pendingTasks[0].save();
-          updatedCount = 1;
+      const movedTitles: string[] = [];
+      if (sorted.length >= 2) {
+        const [leastId, leastInfo] = sorted[0];
+        const [, mostInfo] = sorted[sorted.length - 1];
+        const leastUtil = leastInfo.hours / leastInfo.cap;
+        const mostUtil = mostInfo.hours / mostInfo.cap;
+
+        if (
+          mostUtil > 0.85 &&
+          leastUtil < mostUtil - 0.15 &&
+          mostInfo.movable.length > 0
+        ) {
+          for (const task of mostInfo.movable.slice(0, 3)) {
+            const taskHours = task.effortHours || 4;
+            if (mostInfo.hours - taskHours < leastInfo.hours) break;
+            task.assignedTo = Array.isArray(task.assignedTo)
+              ? ([new mongoose.Types.ObjectId(leastId)] as any)
+              : (leastId as any);
+            await task.save();
+            mostInfo.hours -= taskHours;
+            leastInfo.hours += taskHours;
+            updatedCount++;
+            movedTitles.push(task.title);
+          }
         }
       }
 
       res.status(200).json({
         success: true,
-        message: updatedCount > 0
-          ? `Rebalanced workload: reassigned task "${pendingTasks[0]?.title}" to balance capacity.`
-          : "Workload distribution evaluated. No immediate reassignments needed.",
+        message:
+          updatedCount > 0
+            ? `Rebalanced ${updatedCount} task(s) to balance team capacity (${movedTitles.join(", ")}).`
+            : "Workload distribution evaluated. Capacity is already balanced across members.",
         updatedCount,
       });
       return;
@@ -354,4 +363,3 @@ export const executeWorkosAction = async (
     res.status(500).json({ message: error.message });
   }
 };
-

@@ -1,7 +1,7 @@
-import { Response } from "express";
+import type { Response } from "express";
 import Notification from "../models/Notification.js";
 import NotificationPreference from "../models/NotificationPreference.js";
-import { AuthRequest } from "../middleware/authMiddleware.js";
+import type { AuthRequest } from "../middleware/authMiddleware.js";
 import { getTaskViewers } from "../services/socketService.js";
 
 export const listNotifications = async (
@@ -9,14 +9,18 @@ export const listNotifications = async (
   res: Response,
 ): Promise<void> => {
   try {
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
+      return;
+    }
+
     const unreadOnly = req.query.unread === "true";
     const typeFilter = req.query.type as string | undefined;
     const searchQuery = req.query.search as string | undefined;
-    const page = parseInt(req.query.page as string) || 1;
-    const limit = parseInt(req.query.limit as string) || 20;
+    const page = parseInt(String(req.query.page || "1"), 10) || 1;
+    const limit = parseInt(String(req.query.limit || "20"), 10) || 20;
 
     const filter: Record<string, unknown> = { userId: req.user._id };
-    if (req.orgId) filter.orgId = req.orgId;
     if (unreadOnly) filter.read = false;
 
     if (typeFilter && typeFilter !== "all") {
@@ -42,28 +46,17 @@ export const listNotifications = async (
     const totalPages = Math.ceil(total / limit) || 1;
     const skip = (page - 1) * limit;
 
-    const notifications = await Notification.find(filter)
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit);
-
-    const unreadCount = await Notification.countDocuments({
-      userId: req.user._id,
-      ...(req.orgId ? { orgId: req.orgId } : {}),
-      read: false,
-    });
+    const [notifications, unreadCount] = await Promise.all([
+      Notification.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
+      Notification.countDocuments({ userId: req.user._id, read: false }),
+    ]);
 
     res.status(200).json({
       message: "Notifications fetched",
       data: {
         notifications,
         unreadCount,
-        pagination: {
-          total,
-          page,
-          totalPages,
-          limit,
-        },
+        pagination: { total, page, totalPages, limit },
       },
     });
   } catch (error: any) {
@@ -76,6 +69,11 @@ export const markRead = async (
   res: Response,
 ): Promise<void> => {
   try {
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
+      return;
+    }
+
     const n = await Notification.findOne({
       _id: req.params.id,
       userId: req.user._id,
@@ -97,6 +95,11 @@ export const markUnread = async (
   res: Response,
 ): Promise<void> => {
   try {
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
+      return;
+    }
+
     const n = await Notification.findOne({
       _id: req.params.id,
       userId: req.user._id,
@@ -118,12 +121,15 @@ export const markAllRead = async (
   res: Response,
 ): Promise<void> => {
   try {
-    const filter: Record<string, unknown> = {
-      userId: req.user._id,
-      read: false,
-    };
-    if (req.orgId) filter.orgId = req.orgId;
-    const result = await Notification.updateMany(filter, { read: true });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
+      return;
+    }
+
+    const result = await Notification.updateMany(
+      { userId: req.user._id, read: false },
+      { read: true },
+    );
     res.status(200).json({
       message: "All marked as read",
       data: { modified: result.modifiedCount },
@@ -138,6 +144,11 @@ export const deleteNotification = async (
   res: Response,
 ): Promise<void> => {
   try {
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
+      return;
+    }
+
     const n = await Notification.findOneAndDelete({
       _id: req.params.id,
       userId: req.user._id,
@@ -146,7 +157,9 @@ export const deleteNotification = async (
       res.status(404).json({ message: "Notification not found" });
       return;
     }
-    res.status(200).json({ message: "Notification deleted", data: { id: req.params.id } });
+    res
+      .status(200)
+      .json({ message: "Notification deleted", data: { id: req.params.id } });
   } catch (error: any) {
     res.status(500).json({ message: error.message });
   }
@@ -157,14 +170,20 @@ export const clearNotifications = async (
   res: Response,
 ): Promise<void> => {
   try {
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
+      return;
+    }
+
     const readOnly = req.query.readOnly !== "false";
     const filter: Record<string, unknown> = { userId: req.user._id };
-    if (req.orgId) filter.orgId = req.orgId;
     if (readOnly) filter.read = true;
 
     const result = await Notification.deleteMany(filter);
     res.status(200).json({
-      message: readOnly ? "Read notifications cleared" : "All notifications cleared",
+      message: readOnly
+        ? "Read notifications cleared"
+        : "All notifications cleared",
       data: { deletedCount: result.deletedCount },
     });
   } catch (error: any) {
@@ -177,6 +196,11 @@ export const getPreferences = async (
   res: Response,
 ): Promise<void> => {
   try {
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
+      return;
+    }
+
     let prefs = await NotificationPreference.findOne({ userId: req.user._id });
     if (!prefs) {
       prefs = await NotificationPreference.create({ userId: req.user._id });
@@ -192,6 +216,11 @@ export const updatePreferences = async (
   res: Response,
 ): Promise<void> => {
   try {
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
+      return;
+    }
+
     let prefs = await NotificationPreference.findOne({ userId: req.user._id });
     if (!prefs) {
       prefs = await NotificationPreference.create({ userId: req.user._id });

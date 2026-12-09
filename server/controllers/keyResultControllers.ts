@@ -1,10 +1,10 @@
-import { Response } from "express";
+import type { Response } from "express";
 import KeyResult from "../models/KeyResult.js";
 import Goal from "../models/Goal.js";
 import Task from "../models/Task.js";
 import Project from "../models/Project.js";
 import GoalLink from "../models/GoalLink.js";
-import { AuthRequest } from "../middleware/authMiddleware.js";
+import type { AuthRequest } from "../middleware/authMiddleware.js";
 
 async function computeProgress(kr: any): Promise<number> {
   if (kr.unit === "boolean") {
@@ -14,7 +14,9 @@ async function computeProgress(kr: any): Promise<number> {
   if (kr.targetValue && kr.targetValue > 0 && kr.currentValue != null) {
     const start = kr.startValue || 0;
     const range = kr.targetValue - start;
-    if (range <= 0) return Math.min(100, Math.round((kr.currentValue / kr.targetValue) * 100));
+    if (range <= 0) {
+      return Math.min(100, Math.round((kr.currentValue / kr.targetValue) * 100));
+    }
     const achieved = kr.currentValue - start;
     return Math.min(100, Math.max(0, Math.round((achieved / range) * 100)));
   }
@@ -39,15 +41,12 @@ export const listKeyResults = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const filter: Record<string, unknown> = { orgId: req.orgId };
+    const filter: Record<string, unknown> = {};
     if (req.query.objectiveId) filter.objectiveId = req.query.objectiveId;
 
-    const krs = await KeyResult.find(filter).populate("ownerId", "name email profileImageUrl").sort({ createdAt: 1 });
+    const krs = await KeyResult.find(filter)
+      .populate("ownerId", "name email profileImageUrl")
+      .sort({ createdAt: 1 });
     const data = await Promise.all(
       krs.map(async (kr) => ({
         ...kr.toObject(),
@@ -65,22 +64,13 @@ export const createKeyResult = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const goal = await Goal.findOne({
-      _id: req.body.objectiveId,
-      orgId: req.orgId,
-    });
+    const goal = await Goal.findById(req.body.objectiveId);
     if (!goal) {
       res.status(404).json({ message: "Goal not found" });
       return;
     }
 
     const kr = await KeyResult.create({
-      orgId: req.orgId,
       objectiveId: req.body.objectiveId,
       title: req.body.title,
       metric: req.body.metric,
@@ -98,7 +88,10 @@ export const createKeyResult = async (
 
     res.status(201).json({
       message: "Key result created",
-      data: { ...populated.toObject(), progressPercent: await computeProgress(populated) },
+      data: {
+        ...populated.toObject(),
+        progressPercent: await computeProgress(populated),
+      },
     });
   } catch (error: any) {
     res.status(500).json({ message: error.message });
@@ -110,15 +103,7 @@ export const updateKeyResult = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const kr = await KeyResult.findOne({
-      _id: req.params.id,
-      orgId: req.orgId,
-    });
+    const kr = await KeyResult.findById(req.params.id);
     if (!kr) {
       res.status(404).json({ message: "Key result not found" });
       return;
@@ -140,25 +125,26 @@ export const updateKeyResult = async (
       if (req.body[f] !== undefined) (kr as any)[f] = req.body[f];
     }
 
-    // Auto-sync status to Completed if progress is 100%
     const pct = await computeProgress(kr);
     if (pct >= 100) {
       kr.status = "Completed";
     }
 
-    // Auto-sync currentValue from linked completion when requested
-    if (req.body.autoProgress) {
-      if (kr.targetValue) {
-        const start = kr.startValue || 0;
-        kr.currentValue = Math.round(start + (pct / 100) * (kr.targetValue - start));
-      }
+    if (req.body.autoProgress && kr.targetValue) {
+      const start = kr.startValue || 0;
+      kr.currentValue = Math.round(
+        start + (pct / 100) * (kr.targetValue - start),
+      );
     }
 
     await kr.save();
     const populated = await kr.populate("ownerId", "name email profileImageUrl");
     res.status(200).json({
       message: "Key result updated",
-      data: { ...populated.toObject(), progressPercent: await computeProgress(populated) },
+      data: {
+        ...populated.toObject(),
+        progressPercent: await computeProgress(populated),
+      },
     });
   } catch (error: any) {
     res.status(500).json({ message: error.message });
@@ -170,15 +156,7 @@ export const deleteKeyResult = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const kr = await KeyResult.findOne({
-      _id: req.params.id,
-      orgId: req.orgId,
-    });
+    const kr = await KeyResult.findById(req.params.id);
     if (!kr) {
       res.status(404).json({ message: "Key result not found" });
       return;
@@ -195,65 +173,49 @@ export const getOkrTree = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const goal = await Goal.findOne({
-      _id: req.params.id,
-      orgId: req.orgId,
-    });
+    const goal = await Goal.findById(req.params.id);
     if (!goal) {
       res.status(404).json({ message: "Goal not found" });
       return;
     }
 
-    const keyResults = await KeyResult.find({
-      orgId: req.orgId,
-      objectiveId: goal._id,
-    });
-
-    const links = await GoalLink.find({
-      orgId: req.orgId,
-      goalId: goal._id,
-    });
+    const [keyResults, links] = await Promise.all([
+      KeyResult.find({ objectiveId: goal._id }),
+      GoalLink.find({ goalId: goal._id }),
+    ]);
 
     const projectIds = [
       ...new Set([
         ...links
           .filter((l) => l.linkType === "GoalToProject" && l.projectId)
           .map((l) => String(l.projectId)),
-        ...keyResults.flatMap((kr) =>
-          (kr.linkedProjectIds || []).map(String),
-        ),
+        ...keyResults.flatMap((kr) => (kr.linkedProjectIds || []).map(String)),
       ]),
     ];
-
-    const projects = await Project.find({
-      _id: { $in: projectIds },
-      orgId: req.orgId,
-    });
 
     const linkedTaskIds = links
       .filter((l) => l.linkType === "GoalToTask" && l.taskId)
       .map((l) => l.taskId);
 
-    const tasks = await Task.find({
-      orgId: req.orgId,
-      $or: [
-        { projectId: { $in: projectIds } },
-        { _id: { $in: linkedTaskIds } },
-        { _id: { $in: keyResults.flatMap((kr) => kr.linkedTaskIds || []) } },
-      ],
-    }).select("title status projectId progress dueDate");
+    const [projects, tasks] = await Promise.all([
+      Project.find({ _id: { $in: projectIds } }),
+      Task.find({
+        $or: [
+          { projectId: { $in: projectIds } },
+          { _id: { $in: linkedTaskIds } },
+          { _id: { $in: keyResults.flatMap((kr) => kr.linkedTaskIds || []) } },
+        ],
+      }).select("title status projectId progress dueDate"),
+    ]);
 
     const krsWithProgress = await Promise.all(
       keyResults.map(async (kr) => ({
         ...kr.toObject(),
         progressPercent: await computeProgress(kr),
         projects: projects.filter((p) =>
-          (kr.linkedProjectIds || []).some((id) => String(id) === String(p._id)),
+          (kr.linkedProjectIds || []).some(
+            (id) => String(id) === String(p._id),
+          ),
         ),
         tasks: tasks.filter((t) =>
           (kr.linkedTaskIds || []).some((id) => String(id) === String(t._id)),

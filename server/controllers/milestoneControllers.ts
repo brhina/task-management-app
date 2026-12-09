@@ -1,13 +1,18 @@
-import { Response } from "express";
+import type { Response } from "express";
 import Milestone from "../models/Milestone.js";
 import Task from "../models/Task.js";
 import Project from "../models/Project.js";
-import { AuthRequest } from "../middleware/authMiddleware.js";
+import type { AuthRequest } from "../middleware/authMiddleware.js";
 
 async function withProgress(milestone: any) {
   const taskIds = milestone.taskIds || [];
   if (taskIds.length === 0) {
-    return { ...milestone.toObject(), progress: 0, completedTasks: 0, totalTasks: 0 };
+    return {
+      ...milestone.toObject(),
+      progress: 0,
+      completedTasks: 0,
+      totalTasks: 0,
+    };
   }
   const tasks = await Task.find({ _id: { $in: taskIds } }).select("status");
   const completed = tasks.filter((t) => t.status === "Completed").length;
@@ -26,12 +31,7 @@ export const listMilestones = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const filter: Record<string, unknown> = { orgId: req.orgId };
+    const filter: Record<string, unknown> = {};
     if (req.query.projectId) filter.projectId = req.query.projectId;
 
     const milestones = await Milestone.find(filter).sort({ targetDate: 1 });
@@ -47,27 +47,23 @@ export const getMilestoneById = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const milestone = await Milestone.findOne({
-      _id: req.params.id,
-      orgId: req.orgId,
-    });
+    const milestone = await Milestone.findById(req.params.id);
     if (!milestone) {
       res.status(404).json({ message: "Milestone not found" });
       return;
     }
 
-    const data = await withProgress(milestone);
-    const tasks = await Task.find({
-      _id: { $in: milestone.taskIds || [] },
-      orgId: req.orgId,
-    }).populate("assignedTo", "name email");
+    const [data, tasks] = await Promise.all([
+      withProgress(milestone),
+      Task.find({ _id: { $in: milestone.taskIds || [] } }).populate(
+        "assignedTo",
+        "name email",
+      ),
+    ]);
 
-    res.status(200).json({ message: "Milestone fetched", data: { ...data, tasks } });
+    res
+      .status(200)
+      .json({ message: "Milestone fetched", data: { ...data, tasks } });
   } catch (error: any) {
     res.status(500).json({ message: error.message });
   }
@@ -78,22 +74,13 @@ export const createMilestone = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const project = await Project.findOne({
-      _id: req.body.projectId,
-      orgId: req.orgId,
-    });
+    const project = await Project.findById(req.body.projectId);
     if (!project) {
       res.status(404).json({ message: "Project not found" });
       return;
     }
 
     const milestone = await Milestone.create({
-      orgId: req.orgId,
       projectId: req.body.projectId,
       title: req.body.title,
       description: req.body.description,
@@ -116,15 +103,7 @@ export const updateMilestone = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const milestone = await Milestone.findOne({
-      _id: req.params.id,
-      orgId: req.orgId,
-    });
+    const milestone = await Milestone.findById(req.params.id);
     if (!milestone) {
       res.status(404).json({ message: "Milestone not found" });
       return;
@@ -155,15 +134,7 @@ export const deleteMilestone = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const milestone = await Milestone.findOne({
-      _id: req.params.id,
-      orgId: req.orgId,
-    });
+    const milestone = await Milestone.findById(req.params.id);
     if (!milestone) {
       res.status(404).json({ message: "Milestone not found" });
       return;
@@ -180,23 +151,22 @@ export const linkMilestoneTasks = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const milestone = await Milestone.findOne({
-      _id: req.params.id,
-      orgId: req.orgId,
-    });
+    const milestone = await Milestone.findById(req.params.id);
     if (!milestone) {
       res.status(404).json({ message: "Milestone not found" });
       return;
     }
 
     const { taskIds = [], unlinkTaskIds = [] } = req.body;
+    const validTasks =
+      Array.isArray(taskIds) && taskIds.length > 0
+        ? await Task.find({
+            _id: { $in: taskIds },
+            projectId: milestone.projectId,
+          }).select("_id")
+        : [];
     const current = new Set((milestone.taskIds || []).map(String));
-    for (const id of taskIds) current.add(String(id));
+    for (const t of validTasks) current.add(String(t._id));
     for (const id of unlinkTaskIds) current.delete(String(id));
     milestone.taskIds = [...current] as any;
     await milestone.save();

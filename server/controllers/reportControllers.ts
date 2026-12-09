@@ -1,30 +1,35 @@
-import { Response } from "express";
+import type { Response } from "express";
+import exceljs from "exceljs";
 import Task from "../models/Task.js";
 import User from "../models/User.js";
 import Project from "../models/Project.js";
 import Goal from "../models/Goal.js";
 import GoalLink from "../models/GoalLink.js";
-import OrgMembership from "../models/OrgMembership.js";
-import exceljs from "exceljs";
-import { AuthRequest } from "../middleware/authMiddleware.js";
+import type { AuthRequest } from "../middleware/authMiddleware.js";
+
+function formatAssignees(assignedTo: unknown): string {
+  if (!assignedTo) return "Unassigned";
+  const items = Array.isArray(assignedTo) ? assignedTo : [assignedTo];
+  const labels = items
+    .map((u: any) =>
+      u?.name ? `${u.name}${u.email ? ` (${u.email})` : ""}` : "",
+    )
+    .filter(Boolean);
+  return labels.length > 0 ? labels.join(", ") : "Unassigned";
+}
 
 const exportTasksReport = async (
   req: AuthRequest,
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
     const { startDate, endDate, status, priority } = req.query;
-    const filter: any = { orgId: req.orgId };
+    const filter: Record<string, any> = {};
 
     if (startDate || endDate) {
       filter.createdAt = {};
-      if (startDate) filter.createdAt.$gte = new Date(startDate as string);
-      if (endDate) filter.createdAt.$lte = new Date(endDate as string);
+      if (startDate) filter.createdAt.$gte = new Date(String(startDate));
+      if (endDate) filter.createdAt.$lte = new Date(String(endDate));
     }
     if (status) filter.status = status;
     if (priority) filter.priority = priority;
@@ -41,13 +46,12 @@ const exportTasksReport = async (
       { header: "Status", key: "status", width: 20 },
       { header: "Priority", key: "priority", width: 20 },
       { header: "Due Date", key: "dueDate", width: 20 },
-      { header: "Assigned To", key: "assignedTo", width: 25 },
+      { header: "Assigned To", key: "assignedTo", width: 30 },
       { header: "Progress", key: "progress", width: 15 },
       { header: "Created At", key: "createdAt", width: 20 },
       { header: "Updated At", key: "updatedAt", width: 20 },
     ];
 
-    // Style header row
     worksheet.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
     worksheet.getRow(1).fill = {
       type: "pattern",
@@ -56,10 +60,6 @@ const exportTasksReport = async (
     };
 
     tasks.forEach((task: any) => {
-      const assignedTo = task.assignedTo
-        ? `${task.assignedTo.name} (${task.assignedTo.email})`
-        : "Unassigned";
-
       worksheet.addRow({
         _id: task._id,
         title: task.title,
@@ -69,14 +69,13 @@ const exportTasksReport = async (
         dueDate: task.dueDate
           ? new Date(task.dueDate).toLocaleDateString()
           : "N/A",
-        assignedTo,
+        assignedTo: formatAssignees(task.assignedTo),
         progress: `${task.progress || 0}%`,
         createdAt: new Date(task.createdAt).toLocaleDateString(),
         updatedAt: new Date(task.updatedAt).toLocaleDateString(),
       });
     });
 
-    // Add summary sheet
     const summarySheet = workbook.addWorksheet("Summary");
     summarySheet.columns = [
       { header: "Metric", key: "metric", width: 30 },
@@ -84,11 +83,11 @@ const exportTasksReport = async (
     ];
 
     const statusCounts = tasks.reduce(
-      (acc: any, task: any) => {
+      (acc: Record<string, number>, task) => {
         acc[task.status] = (acc[task.status] || 0) + 1;
         return acc;
       },
-      {} as Record<string, number>,
+      {},
     );
 
     summarySheet.getRow(1).font = { bold: true };
@@ -118,7 +117,6 @@ const exportTasksReport = async (
       "Content-Disposition",
       "attachment; filename=tasks_report.xlsx",
     );
-
     await workbook.xlsx.write(res);
     res.end();
   } catch (error: any) {
@@ -127,36 +125,36 @@ const exportTasksReport = async (
 };
 
 const exportUsersReport = async (
-  req: AuthRequest,
+  _req: AuthRequest,
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
+    const [users, userTasks] = await Promise.all([
+      User.find({}).select("name email role _id createdAt"),
+      Task.find({}).select("status dueDate assignedTo"),
+    ]);
 
-    const memberships = await OrgMembership.find({
-      orgId: req.orgId,
-      status: "Active",
-    });
-    const userIds = memberships.map((m: any) => m.userId);
-    const users = await User.find({ _id: { $in: userIds } }).select(
-      "name email _id createdAt",
-    );
-    const userTasks = await Task.find({ orgId: req.orgId }).populate(
-      "assignedTo",
-      "name email _id createdAt",
-    );
+    const userTasksMap: Record<
+      string,
+      {
+        name: string;
+        email: string;
+        role: string;
+        tasksCount: number;
+        pendingTasks: number;
+        inProgressTasks: number;
+        inReviewTasks: number;
+        completedTasks: number;
+        overdueTasks: number;
+        completionRate: number;
+      }
+    > = {};
 
-    const userTasksMap: Record<string, any> = {};
-    users.forEach((user: any) => {
-      userTasksMap[user._id] = {
+    users.forEach((user) => {
+      userTasksMap[String(user._id)] = {
         name: user.name,
         email: user.email,
-        role:
-          memberships.find((m) => m.userId.toString() === user._id.toString())
-            ?.role || "OrgMember",
+        role: user.role,
         tasksCount: 0,
         pendingTasks: 0,
         inProgressTasks: 0,
@@ -169,37 +167,41 @@ const exportUsersReport = async (
 
     const now = new Date();
     userTasks.forEach((task: any) => {
-      if (task.assignedTo) {
-        const user = task.assignedTo;
-        if (userTasksMap[user._id]) {
-          userTasksMap[user._id].tasksCount++;
-          switch (task.status) {
-            case "Pending":
-              userTasksMap[user._id].pendingTasks++;
-              break;
-            case "In Progress":
-              userTasksMap[user._id].inProgressTasks++;
-              break;
-            case "In Review":
-              userTasksMap[user._id].inReviewTasks++;
-              break;
-            case "Completed":
-              userTasksMap[user._id].completedTasks++;
-              break;
-          }
-          if (
-            task.dueDate &&
-            new Date(task.dueDate) < now &&
-            task.status !== "Completed"
-          ) {
-            userTasksMap[user._id].overdueTasks++;
-          }
+      const assignees = Array.isArray(task.assignedTo)
+        ? task.assignedTo
+        : task.assignedTo
+          ? [task.assignedTo]
+          : [];
+      for (const a of assignees) {
+        const uid = String(a?._id || a || "");
+        const row = userTasksMap[uid];
+        if (!row) continue;
+        row.tasksCount++;
+        switch (task.status) {
+          case "Pending":
+            row.pendingTasks++;
+            break;
+          case "In Progress":
+            row.inProgressTasks++;
+            break;
+          case "In Review":
+            row.inReviewTasks++;
+            break;
+          case "Completed":
+            row.completedTasks++;
+            break;
+        }
+        if (
+          task.dueDate &&
+          new Date(task.dueDate) < now &&
+          task.status !== "Completed"
+        ) {
+          row.overdueTasks++;
         }
       }
     });
 
-    // Calculate completion rates
-    Object.values(userTasksMap).forEach((user: any) => {
+    Object.values(userTasksMap).forEach((user) => {
       user.completionRate =
         user.tasksCount > 0
           ? Math.round((user.completedTasks / user.tasksCount) * 100)
@@ -229,7 +231,7 @@ const exportUsersReport = async (
       fgColor: { argb: "FF10B981" },
     };
 
-    Object.values(userTasksMap).forEach((user: any) => {
+    Object.values(userTasksMap).forEach((user) => {
       worksheet.addRow({
         ...user,
         completionRate: `${user.completionRate}%`,
@@ -244,7 +246,6 @@ const exportUsersReport = async (
       "Content-Disposition",
       "attachment; filename=user_task_report.xlsx",
     );
-
     await workbook.xlsx.write(res);
     res.end();
   } catch (error: any) {
@@ -257,13 +258,22 @@ const exportProjectsReport = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
+    const projectFilter: Record<string, any> = {};
+    if (req.query.status) projectFilter.status = req.query.status;
+    if (req.query.startDate || req.query.endDate) {
+      projectFilter.createdAt = {};
+      if (req.query.startDate) {
+        projectFilter.createdAt.$gte = new Date(String(req.query.startDate));
+      }
+      if (req.query.endDate) {
+        projectFilter.createdAt.$lte = new Date(String(req.query.endDate));
+      }
     }
 
-    const projects = await Project.find({ orgId: req.orgId });
-    const tasks = await Task.find({ orgId: req.orgId });
+    const [projects, tasks] = await Promise.all([
+      Project.find(projectFilter),
+      Task.find({}).select("projectId status"),
+    ]);
 
     const workbook = new exceljs.Workbook();
     const worksheet = workbook.addWorksheet("Projects Report");
@@ -287,7 +297,7 @@ const exportProjectsReport = async (
     };
 
     for (const project of projects) {
-      const projectId = (project._id as any).toString();
+      const projectId = String(project._id);
       const projectTasks = tasks.filter(
         (t) => t.projectId?.toString() === projectId,
       );
@@ -303,7 +313,7 @@ const exportProjectsReport = async (
         _id: projectId,
         name: project.name,
         description: project.description || "N/A",
-        status: (project as any).status || "Active",
+        status: project.status || "Active",
         totalTasks: projectTasks.length,
         completedTasks,
         progress: `${progress}%`,
@@ -319,7 +329,6 @@ const exportProjectsReport = async (
       "Content-Disposition",
       "attachment; filename=projects_report.xlsx",
     );
-
     await workbook.xlsx.write(res);
     res.end();
   } catch (error: any) {
@@ -332,17 +341,22 @@ const exportGoalsReport = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
+    const goalFilter: Record<string, any> = {};
+    if (req.query.status) goalFilter.status = req.query.status;
+    if (req.query.startDate || req.query.endDate) {
+      goalFilter.createdAt = {};
+      if (req.query.startDate) {
+        goalFilter.createdAt.$gte = new Date(String(req.query.startDate));
+      }
+      if (req.query.endDate) {
+        goalFilter.createdAt.$lte = new Date(String(req.query.endDate));
+      }
     }
 
-    const goals = await Goal.find({ orgId: req.orgId });
-    const goalLinks = await GoalLink.find({
-      orgId: req.orgId,
-      linkType: "GoalToProject",
-    }).populate("projectId", "name");
-    const projects = await Project.find({ orgId: req.orgId });
+    const [goals, goalLinks] = await Promise.all([
+      Goal.find(goalFilter),
+      GoalLink.find({ linkType: "GoalToProject" }).populate("projectId", "name"),
+    ]);
 
     const workbook = new exceljs.Workbook();
     const worksheet = workbook.addWorksheet("Goals Report");
@@ -370,15 +384,10 @@ const exportGoalsReport = async (
     };
 
     goals.forEach((goal: any) => {
-      const goalId = goal._id.toString();
-      const linkedProjectIds = goalLinks
+      const goalId = String(goal._id);
+      const linkedProjects = goalLinks
         .filter((link) => link.goalId.toString() === goalId)
-        .map((link) => link.projectId);
-      const linkedProjectNames =
-        linkedProjectIds.length > 0
-          ? linkedProjectIds.map((p: any) => p?.name || "Unknown").join(", ")
-          : "None";
-
+        .map((link) => (link.projectId as any)?.name || "Unknown");
       const progress =
         goal.targetValue && goal.targetValue > 0
           ? Math.round(((goal.currentValue || 0) / goal.targetValue) * 100)
@@ -398,7 +407,8 @@ const exportGoalsReport = async (
         endDate: goal.endDate
           ? new Date(goal.endDate).toLocaleDateString()
           : "N/A",
-        linkedProjects: linkedProjectNames,
+        linkedProjects:
+          linkedProjects.length > 0 ? linkedProjects.join(", ") : "None",
         progress: `${progress}%`,
         createdAt: new Date(goal.createdAt).toLocaleDateString(),
       });
@@ -412,7 +422,6 @@ const exportGoalsReport = async (
       "Content-Disposition",
       "attachment; filename=goals_report.xlsx",
     );
-
     await workbook.xlsx.write(res);
     res.end();
   } catch (error: any) {
@@ -425,18 +434,24 @@ const getReportSummary = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
+    const goalFilter: Record<string, any> = {};
+    if (req.query.status) goalFilter.status = req.query.status;
+    if (req.query.startDate || req.query.endDate) {
+      goalFilter.createdAt = {};
+      if (req.query.startDate) {
+        goalFilter.createdAt.$gte = new Date(String(req.query.startDate));
+      }
+      if (req.query.endDate) {
+        goalFilter.createdAt.$lte = new Date(String(req.query.endDate));
+      }
     }
 
-    const tasks = await Task.find({ orgId: req.orgId });
-    const projects = await Project.find({ orgId: req.orgId });
-    const goals = await Goal.find({ orgId: req.orgId });
-    const memberships = await OrgMembership.find({
-      orgId: req.orgId,
-      status: "Active",
-    });
+    const [tasks, totalProjects, totalGoals, totalMembers] = await Promise.all([
+      Task.find({}).select("status dueDate").lean(),
+      Project.countDocuments({}),
+      Goal.countDocuments(goalFilter),
+      User.countDocuments({}),
+    ]);
 
     const now = new Date();
     const tasksByStatus = {
@@ -457,9 +472,9 @@ const getReportSummary = async (
 
     res.status(200).json({
       totalTasks: tasks.length,
-      totalProjects: projects.length,
-      totalGoals: goals.length,
-      totalMembers: memberships.length,
+      totalProjects,
+      totalGoals,
+      totalMembers,
       tasksByStatus,
       overdueTasks,
       completionRate,

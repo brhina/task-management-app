@@ -1,26 +1,25 @@
-import { Response } from "express";
+import type { Response } from "express";
+import mongoose from "mongoose";
 import TimeEntry from "../models/TimeEntry.js";
 import Task from "../models/Task.js";
-import { AuthRequest } from "../middleware/authMiddleware.js";
-import { isOrgOwnerRole } from "../constants/permissions.js";
+import { isAdmin, type AuthRequest } from "../middleware/authMiddleware.js";
 import { logTaskActivity } from "../services/activityLogger.js";
-import mongoose from "mongoose";
 
 export const listTimeEntries = async (
   req: AuthRequest,
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
 
-    const filter: Record<string, unknown> = { orgId: req.orgId };
+    const filter: Record<string, unknown> = {};
     if (req.query.taskId) filter.taskId = req.query.taskId;
-    if (req.query.userId && isOrgOwnerRole(req.membershipRole)) {
+    if (req.query.userId && isAdmin(req)) {
       filter.userId = req.query.userId;
-    } else if (!isOrgOwnerRole(req.membershipRole)) {
+    } else if (!isAdmin(req)) {
       filter.userId = req.user._id;
     }
 
@@ -40,20 +39,19 @@ export const createTimeEntry = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
 
     const { taskId, startTime, endTime, description, billable } = req.body;
-    const task = await Task.findOne({ _id: taskId, orgId: req.orgId });
+    const task = await Task.findById(taskId);
     if (!task) {
       res.status(404).json({ message: "Task not found" });
       return;
     }
 
     const entry = await TimeEntry.create({
-      orgId: req.orgId,
       taskId,
       userId: req.user._id,
       startTime: startTime || new Date(),
@@ -64,7 +62,6 @@ export const createTimeEntry = async (
     });
 
     await logTaskActivity({
-      orgId: req.orgId,
       taskId,
       actorId: req.user._id,
       action: "time_logged",
@@ -82,15 +79,12 @@ export const updateTimeEntry = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
 
-    const entry = await TimeEntry.findOne({
-      _id: req.params.id,
-      orgId: req.orgId,
-    });
+    const entry = await TimeEntry.findById(req.params.id);
     if (!entry) {
       res.status(404).json({ message: "Time entry not found" });
       return;
@@ -98,7 +92,7 @@ export const updateTimeEntry = async (
 
     if (
       String(entry.userId) !== String(req.user._id) &&
-      !isOrgOwnerRole(req.membershipRole)
+      !isAdmin(req)
     ) {
       res.status(403).json({ message: "Not authorized" });
       return;
@@ -106,8 +100,9 @@ export const updateTimeEntry = async (
 
     if (req.body.startTime !== undefined) entry.startTime = req.body.startTime;
     if (req.body.endTime !== undefined) entry.endTime = req.body.endTime;
-    if (req.body.description !== undefined)
+    if (req.body.description !== undefined) {
       entry.description = req.body.description;
+    }
     if (req.body.billable !== undefined) entry.billable = req.body.billable;
     if (req.body.running !== undefined) entry.running = req.body.running;
 
@@ -123,15 +118,12 @@ export const deleteTimeEntry = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
 
-    const entry = await TimeEntry.findOne({
-      _id: req.params.id,
-      orgId: req.orgId,
-    });
+    const entry = await TimeEntry.findById(req.params.id);
     if (!entry) {
       res.status(404).json({ message: "Time entry not found" });
       return;
@@ -139,7 +131,7 @@ export const deleteTimeEntry = async (
 
     if (
       String(entry.userId) !== String(req.user._id) &&
-      !isOrgOwnerRole(req.membershipRole)
+      !isAdmin(req)
     ) {
       res.status(403).json({ message: "Not authorized" });
       return;
@@ -157,19 +149,18 @@ export const startTimer = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
 
-    const task = await Task.findOne({ _id: req.params.id, orgId: req.orgId });
+    const task = await Task.findById(req.params.id);
     if (!task) {
       res.status(404).json({ message: "Task not found" });
       return;
     }
 
     const existing = await TimeEntry.findOne({
-      orgId: req.orgId,
       userId: req.user._id,
       running: true,
     });
@@ -183,7 +174,6 @@ export const startTimer = async (
 
     const taskId = String(req.params.id);
     const entry = await TimeEntry.create({
-      orgId: req.orgId,
       taskId,
       userId: req.user._id,
       startTime: new Date(),
@@ -193,7 +183,6 @@ export const startTimer = async (
     });
 
     await logTaskActivity({
-      orgId: req.orgId,
       taskId,
       actorId: req.user._id,
       action: "timer_started",
@@ -210,13 +199,12 @@ export const stopTimer = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
 
     const entry = await TimeEntry.findOne({
-      orgId: req.orgId,
       userId: req.user._id,
       taskId: req.params.id,
       running: true,
@@ -232,7 +220,6 @@ export const stopTimer = async (
     await entry.save();
 
     await logTaskActivity({
-      orgId: req.orgId,
       taskId: String(req.params.id),
       actorId: req.user._id,
       action: "timer_stopped",
@@ -249,38 +236,36 @@ export const timeReport = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
 
     const match: Record<string, unknown> = {
-      orgId: new mongoose.Types.ObjectId(req.orgId),
       running: false,
       endTime: { $exists: true },
     };
 
     if (req.query.taskId) {
-      match.taskId = new mongoose.Types.ObjectId(req.query.taskId as string);
+      match.taskId = new mongoose.Types.ObjectId(String(req.query.taskId));
     }
-    if (req.query.userId && isOrgOwnerRole(req.membershipRole)) {
-      match.userId = new mongoose.Types.ObjectId(req.query.userId as string);
-    } else if (!isOrgOwnerRole(req.membershipRole)) {
-      match.userId = new mongoose.Types.ObjectId(req.user._id.toString());
+    if (req.query.userId && isAdmin(req)) {
+      match.userId = new mongoose.Types.ObjectId(String(req.query.userId));
+    } else if (!isAdmin(req)) {
+      match.userId = new mongoose.Types.ObjectId(String(req.user._id));
     }
     if (req.query.from || req.query.to) {
       match.startTime = {};
       if (req.query.from) {
-        (match.startTime as any).$gte = new Date(req.query.from as string);
+        (match.startTime as any).$gte = new Date(String(req.query.from));
       }
       if (req.query.to) {
-        (match.startTime as any).$lte = new Date(req.query.to as string);
+        (match.startTime as any).$lte = new Date(String(req.query.to));
       }
     }
 
     if (req.query.projectId) {
       const taskIds = await Task.find({
-        orgId: req.orgId,
         projectId: req.query.projectId,
       }).distinct("_id");
       match.taskId = { $in: taskIds };

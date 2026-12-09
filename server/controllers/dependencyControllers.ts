@@ -1,20 +1,20 @@
-import { Response } from "express";
+import type { Response } from "express";
 import Dependency from "../models/Dependency.js";
 import Task from "../models/Task.js";
-import { analyzeDependencies } from "../services/dependencyEngine.js";
-import { AuthRequest } from "../middleware/authMiddleware.js";
+import {
+  analyzeDependencies,
+  buildAdjacency,
+  findCycles,
+} from "../services/dependencyEngine.js";
+import type { AuthRequest } from "../middleware/authMiddleware.js";
 
 export const listDependencies = async (
   req: AuthRequest,
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
     const { taskId } = req.query;
-    const filter: any = { orgId: req.orgId };
+    const filter: any = {};
     if (taskId) {
       filter.$or = [{ fromTaskId: taskId }, { toTaskId: taskId }];
     }
@@ -37,11 +37,6 @@ export const createDependency = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
     const { fromTaskId, toTaskId, type, lagHours } = req.body;
     if (!fromTaskId || !toTaskId) {
       res.status(400).json({ message: "fromTaskId and toTaskId are required" });
@@ -53,18 +48,43 @@ export const createDependency = async (
     }
 
     const [fromTask, toTask] = await Promise.all([
-      Task.findOne({ _id: fromTaskId, orgId: req.orgId }).select("_id"),
-      Task.findOne({ _id: toTaskId, orgId: req.orgId }).select("_id"),
+      Task.findById(fromTaskId).select("_id"),
+      Task.findById(toTaskId).select("_id"),
     ]);
     if (!fromTask || !toTask) {
-      res
-        .status(404)
-        .json({ message: "Both tasks must exist in the same organization" });
+      res.status(404).json({ message: "Both tasks must exist" });
+      return;
+    }
+
+    const existingDup = await Dependency.findOne({
+      fromTaskId,
+      toTaskId,
+      status: "Active",
+    }).select("_id");
+    if (existingDup) {
+      res.status(400).json({ message: "Dependency already exists" });
+      return;
+    }
+
+    const existingDeps = await Dependency.find({ status: "Active" })
+      .select("fromTaskId toTaskId")
+      .lean();
+    const edges = [
+      ...existingDeps.map((d) => ({
+        from: String(d.fromTaskId),
+        to: String(d.toTaskId),
+      })),
+      { from: String(fromTaskId), to: String(toTaskId) },
+    ];
+    const cycles = findCycles(buildAdjacency(edges));
+    if (cycles.length > 0) {
+      res.status(400).json({
+        message: "Circular dependency detected. This link would create a cycle.",
+      });
       return;
     }
 
     const dep = await Dependency.create({
-      orgId: req.orgId,
       fromTaskId,
       toTaskId,
       type: type || "FS",
@@ -85,15 +105,7 @@ export const deleteDependency = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const dep = await Dependency.findOne({
-      _id: req.params.id,
-      orgId: req.orgId,
-    });
+    const dep = await Dependency.findById(req.params.id);
     if (!dep) {
       res.status(404).json({ message: "Dependency not found" });
       return;
@@ -107,19 +119,34 @@ export const deleteDependency = async (
 };
 
 export const getDependencyAnalysis = async (
-  req: AuthRequest,
+  _req: AuthRequest,
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
+    const analysis = await analyzeDependencies();
+    const bottleneckIds = analysis.bottlenecks.map((b) => b.taskId);
+    const taskDocs =
+      bottleneckIds.length > 0
+        ? await Task.find({ _id: { $in: bottleneckIds } })
+            .select("_id title status priority dueDate")
+            .lean()
+        : [];
+    const taskMap = new Map(taskDocs.map((t: any) => [String(t._id), t]));
+    const enrichedBottlenecks = analysis.bottlenecks.map((b) => {
+      const info = taskMap.get(String(b.taskId));
+      return {
+        ...b,
+        title: info?.title || b.title || `Task #${String(b.taskId).slice(-6)}`,
+        status: info?.status,
+        priority: info?.priority,
+        dueDate: info?.dueDate,
+      };
+    });
 
-    const analysis = await analyzeDependencies({ orgId: req.orgId });
-    res
-      .status(200)
-      .json({ message: "Dependency analysis computed", data: analysis });
+    res.status(200).json({
+      message: "Dependency analysis computed",
+      data: { ...analysis, bottlenecks: enrichedBottlenecks },
+    });
   } catch (error: any) {
     res.status(500).json({ message: error.message });
   }

@@ -1,21 +1,72 @@
-import { Response } from "express";
+import type { Response } from "express";
 import Project from "../models/Project.js";
 import Task from "../models/Task.js";
-import Organization from "../models/Organization.js";
-import { PLAN_LIMITS } from "../services/billingService.js";
-import { AuthRequest } from "../middleware/authMiddleware.js";
-import { isOrgOwnerRole } from "../constants/permissions.js";
+import Sprint from "../models/Sprint.js";
+import Milestone from "../models/Milestone.js";
+import GoalLink from "../models/GoalLink.js";
+import KeyResult from "../models/KeyResult.js";
+import { isAdmin, type AuthRequest } from "../middleware/authMiddleware.js";
+import { canViewAllTasks } from "../utils/accessControl.js";
+import {
+  attachNestedSubtasks,
+  enrichTaskProgress,
+  extractRelationId,
+} from "../services/taskHierarchy.js";
 
-async function userCanAccessProject(req: AuthRequest, projectId: any, ownerId: any): Promise<boolean> {
-  if (isOrgOwnerRole(req.membershipRole) || req.permissions?.includes("project:manage")) {
-    return true;
+/**
+ * Group a project's fetched tasks into top-level tasks with nested subtasks,
+ * keeping any member-visible subtasks whose parent wasn't included.
+ */
+function buildProjectNestedTasks(allTasks: unknown[]) {
+  const topLevelDocs: unknown[] = [];
+  const childDocs: unknown[] = [];
+
+  for (const t of allTasks) {
+    const parentId = extractRelationId((t as { parentTaskId?: unknown }).parentTaskId);
+    if (parentId) childDocs.push(t);
+    else topLevelDocs.push(t);
   }
-  const userIdStr = req.user._id.toString();
-  if (ownerId && ownerId.toString() === userIdStr) {
-    return true;
+
+  const topIds = new Set(
+    topLevelDocs.map((t) => String((t as { _id?: unknown })._id)),
+  );
+  const attachedChildren: unknown[] = [];
+  const standaloneSubtasks: unknown[] = [];
+
+  for (const child of childDocs) {
+    const parentId = extractRelationId(
+      (child as { parentTaskId?: unknown }).parentTaskId,
+    );
+    if (topIds.has(parentId)) attachedChildren.push(child);
+    else standaloneSubtasks.push(child);
   }
+
+  const nestedTopLevel = attachNestedSubtasks(topLevelDocs, attachedChildren);
+  const nestedStandalone = standaloneSubtasks.map((s) => ({
+    ...enrichTaskProgress(s),
+    subtasks: [],
+    subtaskCount: 0,
+    completedSubtaskCount: 0,
+  }));
+
+  return {
+    nestedTasks: [...nestedTopLevel, ...nestedStandalone],
+    topLevelCount: topLevelDocs.length,
+    subtaskCount: childDocs.length,
+  };
+}
+
+async function userCanAccessProject(
+  req: AuthRequest,
+  projectId: any,
+  ownerId: any,
+): Promise<boolean> {
+  if (!req.user) return false;
+  if (isAdmin(req)) return true;
+  const userIdStr = String(req.user._id);
+  if (ownerId && String(ownerId) === userIdStr) return true;
+
   const hasTask = await Task.exists({
-    orgId: req.orgId,
     projectId,
     $or: [
       { assignedTo: req.user._id },
@@ -31,21 +82,20 @@ export const listProjects = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
 
     const { search, page: pageStr, limit: limitStr } = req.query;
-    const page = Math.max(1, parseInt(pageStr as string, 10) || 1);
-    const limit = Math.min(100, Math.max(1, parseInt(limitStr as string, 10) || 50));
+    const page = Math.max(1, parseInt(String(pageStr || "1"), 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(String(limitStr || "50"), 10) || 50));
     const skip = (page - 1) * limit;
 
-    let filter: any = { orgId: req.orgId };
+    const filter: any = {};
 
-    if (!isOrgOwnerRole(req.membershipRole) && !req.permissions?.includes("project:manage")) {
+    if (!isAdmin(req)) {
       const userTasks = await Task.find({
-        orgId: req.orgId,
         $or: [
           { assignedTo: req.user._id },
           { createdBy: req.user._id },
@@ -58,15 +108,14 @@ export const listProjects = async (
 
       filter.$or = [
         { ownerId: req.user._id },
-        ...(projectIdsFromTasks.length > 0 ? [{ _id: { $in: projectIdsFromTasks } }] : []),
+        ...(projectIdsFromTasks.length > 0
+          ? [{ _id: { $in: projectIdsFromTasks } }]
+          : []),
       ];
     }
 
     const isSearch = Boolean(search);
-
-    if (isSearch) {
-      filter.$text = { $search: search as string };
-    }
+    if (isSearch) filter.$text = { $search: String(search) };
 
     const projection = isSearch ? { score: { $meta: "textScore" } } : {};
     const sortOptions: any = isSearch
@@ -76,55 +125,69 @@ export const listProjects = async (
     const total = await Project.countDocuments(filter);
 
     const rawProjects = await Project.find(filter, projection)
-      .populate("ownerId", "name email")
+      .populate("ownerId", "name email profileImageUrl")
+      .populate("teamId", "name")
       .sort(sortOptions)
       .skip(skip)
       .limit(limit);
 
-    // Compute task counts & milestones/sprints metrics per project
-    const Sprint = (await import("../models/Sprint.js")).default;
-    const Milestone = (await import("../models/Milestone.js")).default;
-
     const projectsWithMetrics = await Promise.all(
       rawProjects.map(async (p) => {
-        const taskQuery: any = { orgId: req.orgId, projectId: p._id };
-        if (!isOrgOwnerRole(req.membershipRole) && !req.permissions?.includes("project:manage")) {
+        const taskQuery: any = { projectId: p._id };
+        if (!canViewAllTasks(req)) {
           taskQuery.$or = [
-            { assignedTo: req.user._id },
-            { createdBy: req.user._id },
-            { collaborators: req.user._id },
+            { assignedTo: req.user?._id },
+            { createdBy: req.user?._id },
+            { collaborators: req.user?._id },
           ];
         }
 
         const [tasks, activeSprints, milestones] = await Promise.all([
-          Task.find(taskQuery).select("status dueDate progress"),
+          Task.find(taskQuery)
+            .sort({ sortOrder: 1, createdAt: -1 })
+            .select(
+              "title description status priority dueDate startDate progress assignedTo sprintId teamId projectId parentTaskId todoCheckList effortHours category tags createdAt",
+            )
+            .populate("assignedTo", "name email profileImageUrl")
+            .populate("sprintId", "name status")
+            .populate("parentTaskId", "title status priority"),
           Sprint.countDocuments({ projectId: p._id, status: "Active" }),
           Milestone.find({ projectId: p._id }).select("status targetDate"),
         ]);
 
-        const totalTasks = tasks.length;
-        const completedTasks = tasks.filter((t) => t.status === "Completed").length;
-        const inProgressTasks = tasks.filter((t) => t.status === "In Progress" || t.status === "In Review").length;
-        const overdueTasks = tasks.filter(
-          (t) => t.status !== "Completed" && t.dueDate && new Date(t.dueDate).getTime() < Date.now()
+        const { nestedTasks, subtaskCount } = buildProjectNestedTasks(tasks);
+        const totalTasks = nestedTasks.length;
+        const completedTasks = nestedTasks.filter((t) => t.status === "Completed").length;
+        const inProgressTasks = nestedTasks.filter(
+          (t) => t.status === "In Progress" || t.status === "In Review",
+        ).length;
+        const overdueTasks = nestedTasks.filter(
+          (t) =>
+            t.status !== "Completed" &&
+            Boolean(t.dueDate) &&
+            new Date(String(t.dueDate)).getTime() < Date.now(),
         ).length;
 
-        const progressPercent = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+        const progressPercent =
+          totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
 
         return {
           ...p.toObject(),
+          tasks: nestedTasks,
           metrics: {
             totalTasks,
             completedTasks,
             inProgressTasks,
             overdueTasks,
             progressPercent,
+            subtaskCount,
             activeSprints,
             totalMilestones: milestones.length,
-            completedMilestones: milestones.filter((m) => m.status === "Completed").length,
+            completedMilestones: milestones.filter((m) => m.status === "Completed")
+              .length,
           },
         };
-      })
+      }),
     );
 
     res.status(200).json({
@@ -135,7 +198,7 @@ export const listProjects = async (
           page,
           limit,
           total,
-          totalPages: Math.ceil(total / limit),
+          totalPages: Math.ceil(total / limit) || 1,
         },
       },
     });
@@ -149,15 +212,14 @@ export const getProjectById = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
 
-    const project = await Project.findOne({
-      _id: req.params.id,
-      orgId: req.orgId,
-    });
+    const project = await Project.findById(req.params.id)
+      .populate("ownerId", "name email profileImageUrl")
+      .populate("teamId", "name");
     if (!project) {
       res.status(404).json({ message: "Project not found" });
       return;
@@ -168,8 +230,8 @@ export const getProjectById = async (
       return;
     }
 
-    const taskQuery: any = { orgId: req.orgId, projectId: project._id };
-    if (!isOrgOwnerRole(req.membershipRole) && !req.permissions?.includes("project:manage")) {
+    const taskQuery: any = { projectId: project._id };
+    if (!isAdmin(req)) {
       taskQuery.$or = [
         { assignedTo: req.user._id },
         { createdBy: req.user._id },
@@ -177,16 +239,29 @@ export const getProjectById = async (
       ];
     }
 
-    const tasks = await Task.find(taskQuery)
-      .sort({ createdAt: -1 })
-      .select("title status priority dueDate assignedTo progress createdAt");
+    const [tasks, goalLinks] = await Promise.all([
+      Task.find(taskQuery)
+        .sort({ sortOrder: 1, createdAt: -1 })
+        .populate("assignedTo", "name email profileImageUrl")
+        .populate("projectId", "name status")
+        .populate("sprintId", "name status")
+        .populate("teamId", "name")
+        .populate("parentTaskId", "title status priority"),
+      GoalLink.find({ projectId: project._id }).populate(
+        "goalId",
+        "title status priority progressPercent",
+      ),
+    ]);
 
-    res
-      .status(200)
-      .json({
-        message: "Project fetched successfully",
-        data: { project, tasks },
-      });
+    const { nestedTasks } = buildProjectNestedTasks(tasks);
+    const linkedGoals = goalLinks
+      .map((l) => l.goalId)
+      .filter((g) => Boolean(g));
+
+    res.status(200).json({
+      message: "Project fetched successfully",
+      data: { project, tasks: nestedTasks, linkedGoals },
+    });
   } catch (error: any) {
     res.status(500).json({ message: error.message });
   }
@@ -197,40 +272,26 @@ export const createProject = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
 
-    const { name, description, status, startDate, targetDate, ownerId } =
+    const { name, description, status, startDate, targetDate, ownerId, teamId } =
       req.body;
     if (!name || !String(name).trim()) {
       res.status(400).json({ message: "Project name is required" });
       return;
     }
 
-    // Plan quota limit check
-    const org = await Organization.findById(req.orgId);
-    const plan = org?.plan || "Free";
-    const limits = PLAN_LIMITS[plan] || PLAN_LIMITS.Free;
-    const projectCount = await Project.countDocuments({ orgId: req.orgId });
-
-    if (projectCount >= limits.maxProjects) {
-      res.status(403).json({
-        message: `Plan limit reached: Your organization is on the ${plan} plan which allows a maximum of ${limits.maxProjects} projects. Upgrade your plan in Enterprise Center to create more projects.`,
-        upgradeRequired: true,
-      });
-      return;
-    }
-
     const project = await Project.create({
-      orgId: req.orgId,
       name: String(name).trim(),
       description: description ? String(description).trim() : undefined,
       status,
       startDate,
       targetDate,
       ownerId: ownerId || req.user._id,
+      ...(teamId ? { teamId } : {}),
     });
 
     res
@@ -246,25 +307,22 @@ export const updateProject = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
 
-    const project = await Project.findOne({
-      _id: req.params.id,
-      orgId: req.orgId,
-    });
+    const project = await Project.findById(req.params.id);
     if (!project) {
       res.status(404).json({ message: "Project not found" });
       return;
     }
 
-    if (!isOrgOwnerRole(req.membershipRole) && !req.permissions?.includes("project:manage")) {
-      if (String(project.ownerId) !== String(req.user._id)) {
-        res.status(403).json({ message: "Access denied. Only project owner or admins can update this project." });
-        return;
-      }
+    if (!isAdmin(req) && String(project.ownerId) !== String(req.user._id)) {
+      res.status(403).json({
+        message: "Access denied. Only project owner or admins can update this project.",
+      });
+      return;
     }
 
     project.name = req.body.name ?? project.name;
@@ -273,6 +331,9 @@ export const updateProject = async (
     project.startDate = req.body.startDate ?? project.startDate;
     project.targetDate = req.body.targetDate ?? project.targetDate;
     project.ownerId = req.body.ownerId ?? project.ownerId;
+    if (req.body.teamId !== undefined) {
+      project.teamId = req.body.teamId || undefined;
+    }
 
     const updated = await project.save();
     res
@@ -288,31 +349,37 @@ export const deleteProject = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
 
-    const project = await Project.findOne({
-      _id: req.params.id,
-      orgId: req.orgId,
-    });
+    const project = await Project.findById(req.params.id);
     if (!project) {
       res.status(404).json({ message: "Project not found" });
       return;
     }
 
-    if (!isOrgOwnerRole(req.membershipRole) && !req.permissions?.includes("project:delete")) {
-      if (String(project.ownerId) !== String(req.user._id)) {
-        res.status(403).json({ message: "Access denied. Only project owner or admins can delete this project." });
-        return;
-      }
+    if (!isAdmin(req) && String(project.ownerId) !== String(req.user._id)) {
+      res.status(403).json({
+        message: "Access denied. Only project owner or admins can delete this project.",
+      });
+      return;
     }
 
-    await Task.updateMany(
-      { orgId: req.orgId, projectId: project._id },
-      { $unset: { projectId: "" } },
-    );
+    await Promise.all([
+      Task.updateMany(
+        { projectId: project._id },
+        { $unset: { projectId: "", sprintId: "" } },
+      ),
+      Sprint.deleteMany({ projectId: project._id }),
+      Milestone.deleteMany({ projectId: project._id }),
+      GoalLink.deleteMany({ projectId: project._id }),
+      KeyResult.updateMany(
+        { linkedProjectIds: project._id },
+        { $pull: { linkedProjectIds: project._id } },
+      ),
+    ]);
     await project.deleteOne();
     res.status(200).json({ message: "Project deleted successfully" });
   } catch (error: any) {

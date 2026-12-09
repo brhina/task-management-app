@@ -4,9 +4,9 @@ import Project from "../models/Project.js";
 import Sprint from "../models/Sprint.js";
 import TaskActivity from "../models/TaskActivity.js";
 import TimeEntry from "../models/TimeEntry.js";
-import OrgMembership from "../models/OrgMembership.js";
+import User from "../models/User.js";
 import Dependency from "../models/Dependency.js";
-import { AuthRequest } from "../middleware/authMiddleware.js";
+import type { AuthRequest } from "../middleware/authMiddleware.js";
 
 function daysAgo(n: number): Date {
   const d = new Date();
@@ -19,16 +19,12 @@ function toDayKey(d: Date): string {
   return d.toISOString().slice(0, 10);
 }
 
+/** GET /api/reports/trends?days=30 */
 export const getTrends = async (
   req: AuthRequest,
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
     const days = Math.min(
       90,
       Math.max(7, parseInt(String(req.query.days || "30"), 10) || 30),
@@ -37,17 +33,10 @@ export const getTrends = async (
 
     const [created, completedActivities, openByStatus] = await Promise.all([
       Task.aggregate([
-        {
-          $match: {
-            orgId: req.orgId,
-            createdAt: { $gte: since },
-          },
-        },
+        { $match: { createdAt: { $gte: since } } },
         {
           $group: {
-            _id: {
-              $dateToString: { format: "%Y-%m-%d", date: "$createdAt" },
-            },
+            _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } },
             count: { $sum: 1 },
           },
         },
@@ -56,7 +45,6 @@ export const getTrends = async (
       TaskActivity.aggregate([
         {
           $match: {
-            orgId: req.orgId,
             createdAt: { $gte: since },
             $or: [
               { action: "status_changed", to: "Completed" },
@@ -67,33 +55,26 @@ export const getTrends = async (
         },
         {
           $group: {
-            _id: {
-              $dateToString: { format: "%Y-%m-%d", date: "$createdAt" },
-            },
+            _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } },
             count: { $sum: 1 },
           },
         },
         { $sort: { _id: 1 } },
       ]),
-      Task.aggregate([
-        { $match: { orgId: req.orgId } },
-        { $group: { _id: "$status", count: { $sum: 1 } } },
-      ]),
+      Task.aggregate([{ $group: { _id: "$status", count: { $sum: 1 } } }]),
     ]);
 
-    const createdMap = Object.fromEntries(
-      created.map((r: any) => [r._id, r.count]),
-    );
+    const createdMap = Object.fromEntries(created.map((r) => [r._id, r.count]));
     const completedMap = Object.fromEntries(
-      completedActivities.map((r: any) => [r._id, r.count]),
+      completedActivities.map((r) => [r._id, r.count]),
     );
 
-    const series: {
+    const series: Array<{
       date: string;
       created: number;
       completed: number;
       net: number;
-    }[] = [];
+    }> = [];
     for (let i = 0; i < days; i++) {
       const d = daysAgo(days - 1 - i);
       const key = toDayKey(d);
@@ -103,10 +84,9 @@ export const getTrends = async (
     }
 
     const statusDist = Object.fromEntries(
-      openByStatus.map((r: any) => [r._id, r.count]),
+      openByStatus.map((r) => [r._id, r.count]),
     );
 
-    // Simple predictive estimate: avg completions/day * remaining open
     const recentCompletions = series
       .slice(-7)
       .reduce((s, r) => s + r.completed, 0);
@@ -136,89 +116,115 @@ export const getTrends = async (
   }
 };
 
+/** GET /api/reports/team-performance */
 export const getTeamPerformance = async (
-  req: AuthRequest,
+  _req: AuthRequest,
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const memberships = await OrgMembership.find({
-      orgId: req.orgId,
-      status: "Active",
-    }).populate("userId", "name email profileImageUrl");
-
     const now = new Date();
     const weekAgo = daysAgo(7);
 
-    const members = await Promise.all(
-      memberships.map(async (m: any) => {
-        const userId = m.userId?._id || m.userId;
-        if (!userId) return null;
-
-        const [assigned, completed, overdue, completedThisWeek, timeAgg] =
-          await Promise.all([
-            Task.countDocuments({ orgId: req.orgId, assignedTo: userId }),
-            Task.countDocuments({
-              orgId: req.orgId,
-              assignedTo: userId,
-              status: "Completed",
-            }),
-            Task.countDocuments({
-              orgId: req.orgId,
-              assignedTo: userId,
-              status: { $ne: "Completed" },
-              dueDate: { $lt: now },
-            }),
-            Task.countDocuments({
-              orgId: req.orgId,
-              assignedTo: userId,
-              status: "Completed",
-              updatedAt: { $gte: weekAgo },
-            }),
-            TimeEntry.aggregate([
-              {
-                $match: {
-                  orgId: req.orgId,
-                  userId,
-                  endTime: { $ne: null },
-                  startTime: { $gte: weekAgo },
-                },
-              },
-              {
-                $group: {
-                  _id: null,
-                  hours: {
-                    $sum: {
-                      $divide: [
-                        { $subtract: ["$endTime", "$startTime"] },
-                        3600000,
-                      ],
-                    },
+    const [users, taskAgg, timeAgg] = await Promise.all([
+      User.find({})
+        .select("name email profileImageUrl role weeklyCapacityHours")
+        .lean(),
+      Task.aggregate([
+        { $unwind: "$assignedTo" },
+        {
+          $group: {
+            _id: "$assignedTo",
+            assigned: { $sum: 1 },
+            completed: {
+              $sum: { $cond: [{ $eq: ["$status", "Completed"] }, 1, 0] },
+            },
+            overdue: {
+              $sum: {
+                $cond: [
+                  {
+                    $and: [
+                      { $ne: ["$status", "Completed"] },
+                      { $lt: ["$dueDate", now] },
+                    ],
                   },
-                },
+                  1,
+                  0,
+                ],
               },
-            ]),
-          ]);
+            },
+            completedThisWeek: {
+              $sum: {
+                $cond: [
+                  {
+                    $and: [
+                      { $eq: ["$status", "Completed"] },
+                      { $gte: ["$updatedAt", weekAgo] },
+                    ],
+                  },
+                  1,
+                  0,
+                ],
+              },
+            },
+          },
+        },
+      ]),
+      TimeEntry.aggregate([
+        {
+          $match: {
+            endTime: { $ne: null },
+            startTime: { $gte: weekAgo },
+          },
+        },
+        {
+          $group: {
+            _id: "$userId",
+            hours: {
+              $sum: {
+                $divide: [{ $subtract: ["$endTime", "$startTime"] }, 3600000],
+              },
+            },
+          },
+        },
+      ]),
+    ]);
 
+    const taskStatsMap = new Map(
+      taskAgg.map((row) => [String(row._id), row]),
+    );
+    const timeStatsMap = new Map(
+      timeAgg.map((row) => [String(row._id), row.hours]),
+    );
+
+    const data = users
+      .map((u) => {
+        const uid = String(u._id);
+        const stats = taskStatsMap.get(uid) || {
+          assigned: 0,
+          completed: 0,
+          overdue: 0,
+          completedThisWeek: 0,
+        };
+        const assigned = stats.assigned || 0;
+        const completed = stats.completed || 0;
+        const overdue = stats.overdue || 0;
+        const completedThisWeek = stats.completedThisWeek || 0;
         const completionRate =
           assigned > 0 ? Math.round((completed / assigned) * 100) : 0;
-        const hoursLogged = Math.round((timeAgg[0]?.hours || 0) * 10) / 10;
-        const capacity = m.capacityHoursPerWeek || 40;
+        const hoursLogged =
+          Math.round((timeStatsMap.get(uid) || 0) * 10) / 10;
+        const capacity = u.weeklyCapacityHours || 40;
         const workloadScore = Math.min(
           100,
           Math.round(((assigned - completed) / Math.max(1, capacity / 4)) * 100),
         );
 
         return {
-          userId,
-          name: m.userId?.name || "Unknown",
-          email: m.userId?.email || "",
-          profileImageUrl: m.userId?.profileImageUrl,
-          role: m.role,
+          userId: u._id,
+          name: u.name || "Unknown",
+          email: u.email || "",
+          profileImageUrl: u.profileImageUrl,
+          role: u.role,
           assigned,
           completed,
           overdue,
@@ -228,12 +234,8 @@ export const getTeamPerformance = async (
           capacityHoursPerWeek: capacity,
           workloadScore,
         };
-      }),
-    );
-
-    const data = members.filter(Boolean).sort(
-      (a: any, b: any) => b.completedThisWeek - a.completedThisWeek,
-    );
+      })
+      .sort((a, b) => b.completedThisWeek - a.completedThisWeek);
 
     res.status(200).json({ message: "Team performance", data });
   } catch (error: any) {
@@ -241,18 +243,14 @@ export const getTeamPerformance = async (
   }
 };
 
+/** GET /api/reports/sprint-velocity?projectId= */
 export const getSprintVelocityReport = async (
   req: AuthRequest,
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
     const projectId = req.query.projectId as string | undefined;
-    const filter: any = { orgId: req.orgId };
+    const filter: Record<string, unknown> = {};
     if (projectId) filter.projectId = projectId;
 
     const sprints = await Sprint.find(filter)
@@ -260,44 +258,47 @@ export const getSprintVelocityReport = async (
       .limit(20)
       .lean();
 
-    const report = await Promise.all(
-      sprints.map(async (sprint) => {
-        const tasks = await Task.find({
-          orgId: req.orgId,
-          sprintId: sprint._id,
-        }).select("status effortHours");
+    const sprintIds = sprints.map((s) => s._id);
+    const sprintTasks =
+      sprintIds.length > 0
+        ? await Task.find({ sprintId: { $in: sprintIds } })
+            .select("sprintId status effortHours")
+            .lean()
+        : [];
 
-        const totalTasks = tasks.length;
-        const completedTasks = tasks.filter(
-          (t) => t.status === "Completed",
-        ).length;
-        const velocityHours = tasks
-          .filter((t) => t.status === "Completed")
-          .reduce((s, t) => s + (t.effortHours || 0), 0);
-        const plannedHours = tasks.reduce(
-          (s, t) => s + (t.effortHours || 0),
-          0,
-        );
+    const tasksBySprint = new Map<string, typeof sprintTasks>();
+    for (const t of sprintTasks) {
+      const sid = String(t.sprintId);
+      const list = tasksBySprint.get(sid) || [];
+      list.push(t);
+      tasksBySprint.set(sid, list);
+    }
 
-        return {
-          sprintId: sprint._id,
-          name: sprint.name,
-          projectId: sprint.projectId,
-          status: sprint.status,
-          startDate: sprint.startDate,
-          endDate: sprint.endDate,
-          capacityHours: sprint.capacityHours || 0,
-          totalTasks,
-          completedTasks,
-          completionRate:
-            totalTasks > 0
-              ? Math.round((completedTasks / totalTasks) * 100)
-              : 0,
-          velocityHours,
-          plannedHours,
-        };
-      }),
-    );
+    const report = sprints.map((sprint) => {
+      const tasks = tasksBySprint.get(String(sprint._id)) || [];
+      const totalTasks = tasks.length;
+      const completedTasks = tasks.filter((t) => t.status === "Completed").length;
+      const velocityHours = tasks
+        .filter((t) => t.status === "Completed")
+        .reduce((s, t) => s + (t.effortHours || 0), 0);
+      const plannedHours = tasks.reduce((s, t) => s + (t.effortHours || 0), 0);
+
+      return {
+        sprintId: sprint._id,
+        name: sprint.name,
+        projectId: sprint.projectId,
+        status: sprint.status,
+        startDate: sprint.startDate,
+        endDate: sprint.endDate,
+        capacityHours: sprint.capacityHours || 0,
+        totalTasks,
+        completedTasks,
+        completionRate:
+          totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0,
+        velocityHours,
+        plannedHours,
+      };
+    });
 
     const completedSprints = report.filter((s) => s.status === "Completed");
     const avgVelocity =
@@ -321,36 +322,27 @@ export const getSprintVelocityReport = async (
   }
 };
 
+/** GET /api/reports/burndown?sprintId= */
 export const getBurndown = async (
   req: AuthRequest,
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
     const sprintId = req.query.sprintId as string;
     if (!sprintId) {
       res.status(400).json({ message: "sprintId is required" });
       return;
     }
 
-    const sprint = await Sprint.findOne({
-      _id: sprintId,
-      orgId: req.orgId,
-    });
+    const sprint = await Sprint.findById(sprintId);
     if (!sprint) {
       res.status(404).json({ message: "Sprint not found" });
       return;
     }
 
-    const tasks = await Task.find({
-      orgId: req.orgId,
-      sprintId: sprint._id,
-    }).select("_id effortHours status createdAt");
-
+    const tasks = await Task.find({ sprintId: sprint._id }).select(
+      "_id effortHours status createdAt",
+    );
     const totalScope = tasks.reduce((s, t) => s + (t.effortHours || 1), 0);
     const taskIds = tasks.map((t) => t._id);
 
@@ -363,7 +355,6 @@ export const getBurndown = async (
     const lastDay = today < end ? today : end;
 
     const completions = await TaskActivity.find({
-      orgId: req.orgId,
       taskId: { $in: taskIds },
       createdAt: { $gte: start, $lte: new Date(end.getTime() + 86400000) },
       $or: [
@@ -378,15 +369,15 @@ export const getBurndown = async (
     const effortByTask = Object.fromEntries(
       tasks.map((t) => [String(t._id), t.effortHours || 1]),
     );
-
     const completedByDay: Record<string, number> = {};
     const seenTasks = new Set<string>();
+
     completions
       .sort(
-        (a: any, b: any) =>
+        (a, b) =>
           new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
       )
-      .forEach((c: any) => {
+      .forEach((c) => {
         const tid = String(c.taskId);
         if (seenTasks.has(tid)) return;
         seenTasks.add(tid);
@@ -395,7 +386,6 @@ export const getBurndown = async (
           (completedByDay[key] || 0) + (effortByTask[tid] || 1);
       });
 
-    // Fallback: already-completed tasks without activity → count on sprint start
     tasks.forEach((t) => {
       if (t.status === "Completed" && !seenTasks.has(String(t._id))) {
         const key = toDayKey(start);
@@ -404,21 +394,19 @@ export const getBurndown = async (
       }
     });
 
-    const dayCount =
-      Math.max(
-        1,
-        Math.round((end.getTime() - start.getTime()) / 86400000) + 1,
-      );
+    const dayCount = Math.max(
+      1,
+      Math.round((end.getTime() - start.getTime()) / 86400000) + 1,
+    );
     const idealPerDay = totalScope / Math.max(1, dayCount - 1);
 
-    const points: {
+    const points: Array<{
       date: string;
       remaining: number;
       ideal: number;
       burned: number;
       scope: number;
-    }[] = [];
-
+    }> = [];
     let burned = 0;
     const cursor = new Date(start);
     let dayIndex = 0;
@@ -438,7 +426,6 @@ export const getBurndown = async (
       dayIndex++;
     }
 
-    // Burnup companion series
     const burnup = points.map((p) => ({
       date: p.date,
       completed: p.burned,
@@ -465,63 +452,49 @@ export const getBurndown = async (
   }
 };
 
+/** GET /api/reports/cumulative-flow?days=30 */
 export const getCumulativeFlow = async (
   req: AuthRequest,
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
     const days = Math.min(
       60,
       Math.max(7, parseInt(String(req.query.days || "30"), 10) || 30),
     );
     const since = daysAgo(days - 1);
 
-    const activities = await TaskActivity.find({
-      orgId: req.orgId,
-      createdAt: { $gte: since },
-      $or: [{ field: "status" }, { action: "status_changed" }, { action: "created" }],
-    })
-      .select("taskId action field from to createdAt")
-      .sort({ createdAt: 1 })
-      .lean();
+    const [activities, tasks] = await Promise.all([
+      TaskActivity.find({
+        createdAt: { $gte: since },
+        $or: [
+          { field: "status" },
+          { action: "status_changed" },
+          { action: "created" },
+        ],
+      })
+        .select("taskId action field from to createdAt")
+        .sort({ createdAt: 1 })
+        .lean(),
+      Task.find({}).select("status createdAt").lean(),
+    ]);
 
-    const tasks = await Task.find({ orgId: req.orgId }).select(
-      "status createdAt",
-    );
-    // Approximate CFD from current status + activity timeline
     const statuses = ["Pending", "In Progress", "In Review", "Completed"];
-
-    // Build daily snapshots by replaying: start all tasks as Pending on create, then apply transitions
-    type State = Record<string, string>;
-    const state: State = {};
-    tasks.forEach((t) => {
+    const state: Record<string, string> = {};
+    tasks.forEach((t: any) => {
       if (new Date(t.createdAt) < since) {
         state[String(t._id)] = t.status;
       }
     });
 
-    const series: {
-      date: string;
-      Pending: number;
-      "In Progress": number;
-      "In Review": number;
-      Completed: number;
-    }[] = [];
-
-    const actsByDay: Record<string, typeof activities> = {};
+    const actsByDay: Record<string, any[]> = {};
     activities.forEach((a: any) => {
       const key = toDayKey(new Date(a.createdAt));
       if (!actsByDay[key]) actsByDay[key] = [];
       actsByDay[key].push(a);
     });
 
-    // Also register creates on/after since
-    tasks.forEach((t) => {
+    tasks.forEach((t: any) => {
       if (new Date(t.createdAt) >= since) {
         const key = toDayKey(new Date(t.createdAt));
         if (!actsByDay[key]) actsByDay[key] = [];
@@ -530,15 +503,16 @@ export const getCumulativeFlow = async (
           action: "created",
           to: "Pending",
           createdAt: t.createdAt,
-        } as any);
+        });
       }
     });
 
+    const series: Array<Record<string, unknown>> = [];
     for (let i = 0; i < days; i++) {
       const d = daysAgo(days - 1 - i);
       const key = toDayKey(d);
       const dayActs = actsByDay[key] || [];
-      dayActs.forEach((a: any) => {
+      dayActs.forEach((a) => {
         const tid = String(a.taskId);
         if (a.action === "created") {
           state[tid] = "Pending";
@@ -556,6 +530,7 @@ export const getCumulativeFlow = async (
       Object.values(state).forEach((s) => {
         if (counts[s] !== undefined) counts[s]++;
       });
+
       series.push({
         date: key,
         Pending: counts.Pending,
@@ -571,26 +546,48 @@ export const getCumulativeFlow = async (
   }
 };
 
+/** GET /api/reports/project-health */
 export const getProjectHealth = async (
-  req: AuthRequest,
+  _req: AuthRequest,
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
+    const [projects, allTasks, activeDeps] = await Promise.all([
+      Project.find({}).lean(),
+      Task.find({}).select("_id projectId status dueDate effortHours").lean(),
+      Dependency.find({ status: "Active" })
+        .select("fromTaskId toTaskId")
+        .lean(),
+    ]);
+
+    const now = new Date();
+    const tasksByProject = new Map<string, typeof allTasks>();
+    const projectByTask = new Map<string, string>();
+    for (const t of allTasks) {
+      if (!t.projectId) continue;
+      const pid = String(t.projectId);
+      projectByTask.set(String(t._id), pid);
+      const list = tasksByProject.get(pid) || [];
+      list.push(t);
+      tasksByProject.set(pid, list);
     }
 
-    const projects = await Project.find({ orgId: req.orgId });
-    const now = new Date();
+    const depCountByProject = new Map<string, number>();
+    for (const d of activeDeps) {
+      const fromP = projectByTask.get(String(d.fromTaskId));
+      const toP = projectByTask.get(String(d.toTaskId));
+      if (fromP) {
+        depCountByProject.set(fromP, (depCountByProject.get(fromP) || 0) + 1);
+      }
+      if (toP && toP !== fromP) {
+        depCountByProject.set(toP, (depCountByProject.get(toP) || 0) + 1);
+      }
+    }
 
-    const data = await Promise.all(
-      projects.map(async (project) => {
-        const tasks = await Task.find({
-          orgId: req.orgId,
-          projectId: project._id,
-        }).select("status dueDate effortHours");
-
+    const data = projects
+      .map((project) => {
+        const pid = String(project._id);
+        const tasks = tasksByProject.get(pid) || [];
         const total = tasks.length;
         const completed = tasks.filter((t) => t.status === "Completed").length;
         const overdue = tasks.filter(
@@ -601,24 +598,19 @@ export const getProjectHealth = async (
         ).length;
         const completionRate =
           total > 0 ? Math.round((completed / total) * 100) : 0;
+        const deps = depCountByProject.get(pid) || 0;
 
-        const deps = await Dependency.countDocuments({
-          orgId: req.orgId,
-          $or: [
-            { fromTaskId: { $in: tasks.map((t) => t._id) } },
-            { toTaskId: { $in: tasks.map((t) => t._id) } },
-          ],
-        }).catch(() => 0);
-
-        // Health score 0-100
         let score = 100;
         score -= Math.min(40, overdue * 8);
         score -= Math.min(30, Math.max(0, 70 - completionRate) * 0.5);
-        if (project.targetDate && new Date(project.targetDate) < now && project.status !== "Completed") {
+        if (
+          project.targetDate &&
+          new Date(project.targetDate) < now &&
+          project.status !== "Completed"
+        ) {
           score -= 20;
         }
         score = Math.max(0, Math.min(100, Math.round(score)));
-
         const health =
           score >= 75 ? "healthy" : score >= 50 ? "at_risk" : "critical";
 
@@ -635,142 +627,96 @@ export const getProjectHealth = async (
           healthScore: score,
           health,
         };
-      }),
-    );
+      })
+      .sort((a, b) => a.healthScore - b.healthScore);
 
-    res.status(200).json({
-      message: "Project health",
-      data: data.sort((a, b) => a.healthScore - b.healthScore),
-    });
+    res.status(200).json({ message: "Project health", data });
   } catch (error: any) {
     res.status(500).json({ message: error.message });
   }
 };
 
+/** GET /api/reports/workload-heatmap */
 export const getWorkloadHeatmap = async (
-  req: AuthRequest,
+  _req: AuthRequest,
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
+    const users = await User.find({}).select("name").lean();
+    const now = new Date();
+    const startOfWeek = daysAgo(now.getDay());
+    const days = Array.from({ length: 7 }, (_, i) => {
+      const day = new Date(startOfWeek);
+      day.setDate(startOfWeek.getDate() + i);
+      const next = new Date(day);
+      next.setDate(day.getDate() + 1);
+      return { day, next, key: toDayKey(day) };
+    });
+
+    const weekStart = days[0].day;
+    const weekEnd = days[days.length - 1].next;
+    const userIds = users.map((u) => u._id);
+
+    const weekTasks =
+      userIds.length > 0
+        ? await Task.find({
+            assignedTo: { $in: userIds },
+            status: { $ne: "Completed" },
+            $or: [
+              { dueDate: { $gte: weekStart, $lt: weekEnd } },
+              { startDate: { $lt: weekEnd }, dueDate: { $gte: weekStart } },
+            ],
+          })
+            .select("assignedTo startDate dueDate effortHours")
+            .lean()
+        : [];
+
+    const tasksByUser = new Map<string, any[]>();
+    for (const t of weekTasks) {
+      const assignees = Array.isArray(t.assignedTo)
+        ? t.assignedTo
+        : [t.assignedTo];
+      for (const a of assignees) {
+        if (!a) continue;
+        const uid = String(a);
+        const list = tasksByUser.get(uid) || [];
+        list.push(t);
+        tasksByUser.set(uid, list);
+      }
     }
 
-    const memberships = await OrgMembership.find({
-      orgId: req.orgId,
-      status: "Active",
-    }).populate("userId", "name");
-
-    const now = new Date();
-    const startOfWeek = daysAgo(now.getDay()); // rough week start
-
-    const cells: {
+    const cells: Array<{
       userId: string;
       name: string;
       day: string;
       taskCount: number;
       effortHours: number;
-    }[] = [];
+    }> = [];
 
-    for (const m of memberships) {
-      const user: any = m.userId;
-      if (!user?._id) continue;
-      for (let i = 0; i < 7; i++) {
-        const day = new Date(startOfWeek);
-        day.setDate(startOfWeek.getDate() + i);
-        const next = new Date(day);
-        next.setDate(day.getDate() + 1);
-
-        const tasks = await Task.find({
-          orgId: req.orgId,
-          assignedTo: user._id,
-          status: { $ne: "Completed" },
-          $or: [
-            { dueDate: { $gte: day, $lt: next } },
-            {
-              startDate: { $lte: day },
-              dueDate: { $gte: day },
-            },
-          ],
-        }).select("effortHours");
-
+    for (const user of users) {
+      const uid = String(user._id);
+      const userTasks = tasksByUser.get(uid) || [];
+      for (const { day, next, key } of days) {
+        const matching = userTasks.filter((t) => {
+          const due = t.dueDate ? new Date(t.dueDate) : null;
+          const start = t.startDate ? new Date(t.startDate) : null;
+          if (!due) return false;
+          return (
+            (due >= day && due < next) ||
+            (start !== null && start <= day && due >= day)
+          );
+        });
         cells.push({
-          userId: String(user._id),
+          userId: uid,
           name: user.name,
-          day: toDayKey(day),
-          taskCount: tasks.length,
-          effortHours: tasks.reduce((s, t) => s + (t.effortHours || 0), 0),
+          day: key,
+          taskCount: matching.length,
+          effortHours: matching.reduce((s, t) => s + (t.effortHours || 0), 0),
         });
       }
     }
 
     res.status(200).json({ message: "Workload heatmap", data: cells });
-  } catch (error: any) {
-    res.status(500).json({ message: error.message });
-  }
-};
-
-export const getAnalyticsDashboard = async (
-  req: AuthRequest,
-  res: Response,
-): Promise<void> => {
-  try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    // Compose key KPIs for the analytics hub
-    const now = new Date();
-    const [
-      totalTasks,
-      completed,
-      overdue,
-      byPriority,
-      byStatus,
-      memberCount,
-      projectCount,
-    ] = await Promise.all([
-      Task.countDocuments({ orgId: req.orgId }),
-      Task.countDocuments({ orgId: req.orgId, status: "Completed" }),
-      Task.countDocuments({
-        orgId: req.orgId,
-        status: { $ne: "Completed" },
-        dueDate: { $lt: now },
-      }),
-      Task.aggregate([
-        { $match: { orgId: req.orgId } },
-        { $group: { _id: "$priority", count: { $sum: 1 } } },
-      ]),
-      Task.aggregate([
-        { $match: { orgId: req.orgId } },
-        { $group: { _id: "$status", count: { $sum: 1 } } },
-      ]),
-      OrgMembership.countDocuments({ orgId: req.orgId, status: "Active" }),
-      Project.countDocuments({ orgId: req.orgId }),
-    ]);
-
-    res.status(200).json({
-      message: "Analytics dashboard",
-      data: {
-        kpis: {
-          totalTasks,
-          completedTasks: completed,
-          overdueTasks: overdue,
-          completionRate:
-            totalTasks > 0 ? Math.round((completed / totalTasks) * 100) : 0,
-          memberCount,
-          projectCount,
-        },
-        priorityDistribution: Object.fromEntries(
-          byPriority.map((r: any) => [r._id, r.count]),
-        ),
-        statusDistribution: Object.fromEntries(
-          byStatus.map((r: any) => [r._id, r.count]),
-        ),
-      },
-    });
   } catch (error: any) {
     res.status(500).json({ message: error.message });
   }

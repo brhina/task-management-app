@@ -1,22 +1,16 @@
-import { Response } from "express";
+import type { Response } from "express";
 import AutomationRule from "../models/AutomationRule.js";
-import { AuthRequest } from "../middleware/authMiddleware.js";
-import { buildOrgWorkosSummary } from "../services/workosSummary.js";
+import type { AuthRequest } from "../middleware/authMiddleware.js";
+import { buildWorkosSummary } from "../services/workosSummary.js";
 import InsightSnapshot from "../models/InsightSnapshot.js";
 import { runAutomations } from "../services/automationRunner.js";
 
 export const listAutomationRules = async (
-  req: AuthRequest,
+  _req: AuthRequest,
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-    const rules = await AutomationRule.find({ orgId: req.orgId }).sort({
-      createdAt: -1,
-    });
+    const rules = await AutomationRule.find({}).sort({ createdAt: -1 });
     res
       .status(200)
       .json({ message: "Automation rules fetched successfully", data: rules });
@@ -30,10 +24,6 @@ export const createAutomationRule = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
     const { name, enabled, trigger, conditions, actions } = req.body;
     if (!name || !String(name).trim()) {
       res.status(400).json({ message: "Rule name is required" });
@@ -49,7 +39,6 @@ export const createAutomationRule = async (
     }
 
     const rule = await AutomationRule.create({
-      orgId: req.orgId,
       name: String(name).trim(),
       enabled: enabled !== false,
       trigger,
@@ -69,14 +58,7 @@ export const updateAutomationRule = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-    const rule = await AutomationRule.findOne({
-      _id: req.params.id,
-      orgId: req.orgId,
-    });
+    const rule = await AutomationRule.findById(req.params.id);
     if (!rule) {
       res.status(404).json({ message: "Rule not found" });
       return;
@@ -101,14 +83,7 @@ export const deleteAutomationRule = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-    const rule = await AutomationRule.findOne({
-      _id: req.params.id,
-      orgId: req.orgId,
-    });
+    const rule = await AutomationRule.findById(req.params.id);
     if (!rule) {
       res.status(404).json({ message: "Rule not found" });
       return;
@@ -120,27 +95,20 @@ export const deleteAutomationRule = async (
   }
 };
 
-// Cron-friendly endpoint.
 export const runDailySummaryJob = async (
-  req: AuthRequest,
+  _req: AuthRequest,
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const payload = await buildOrgWorkosSummary({ orgId: req.orgId });
+    const payload = await buildWorkosSummary({ scopeType: "All" });
     await InsightSnapshot.create({
-      orgId: req.orgId,
-      scopeType: "Org",
-      scopeId: req.orgId,
+      scopeType: "All",
+      scopeId: null,
       computedAt: new Date(),
       payload,
     });
 
-    await runAutomations({ orgId: req.orgId, trigger: "daily_summary" });
+    await runAutomations({ trigger: "daily_summary" });
 
     res.status(200).json({ message: "Daily summary generated", data: payload });
   } catch (error: any) {

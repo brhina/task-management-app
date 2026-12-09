@@ -1,72 +1,73 @@
-import { Response } from "express";
+import type { Response } from "express";
 import Goal from "../models/Goal.js";
 import GoalLink from "../models/GoalLink.js";
 import Task from "../models/Task.js";
 import Project from "../models/Project.js";
-import { AuthRequest } from "../middleware/authMiddleware.js";
-import { isOrgOwnerRole } from "../constants/permissions.js";
+import { isAdmin, type AuthRequest } from "../middleware/authMiddleware.js";
 
 export const listGoals = async (
   req: AuthRequest,
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
 
-    const { search, timeframe, status, category, ownerId, page: pageStr, limit: limitStr } = req.query;
-    const page = Math.max(1, parseInt(pageStr as string, 10) || 1);
-    const limit = Math.min(100, Math.max(1, parseInt(limitStr as string, 10) || 50));
+    const {
+      search,
+      timeframe,
+      status,
+      category,
+      ownerId,
+      page: pageStr,
+      limit: limitStr,
+    } = req.query;
+    const page = Math.max(1, parseInt(String(pageStr || "1"), 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(String(limitStr || "50"), 10) || 50));
     const skip = (page - 1) * limit;
 
-    let filter: any = { orgId: req.orgId };
+    const filter: any = {};
 
-    if (!isOrgOwnerRole(req.membershipRole) && !req.permissions?.includes("goal:manage")) {
-      const links = await GoalLink.find({ orgId: req.orgId }).select("goalId projectId taskId");
-      const userTasks = await Task.find({
-        orgId: req.orgId,
-        $or: [
-          { assignedTo: req.user._id },
-          { createdBy: req.user._id },
-          { collaborators: req.user._id },
-        ],
-      }).select("_id projectId");
-      const userTaskIds = userTasks.map((t) => t._id.toString());
-      const userProjectIdsFromTasks = userTasks.map((t) => t.projectId?.toString()).filter(Boolean);
+    if (!isAdmin(req)) {
+      const [links, userTasks] = await Promise.all([
+        GoalLink.find({}).select("goalId projectId taskId"),
+        Task.find({
+          $or: [
+            { assignedTo: req.user._id },
+            { createdBy: req.user._id },
+            { collaborators: req.user._id },
+          ],
+        }).select("_id projectId"),
+      ]);
+      const userTaskIds = userTasks.map((t) => String(t._id));
+      const userProjectIdsFromTasks = userTasks
+        .map((t) => (t.projectId ? String(t.projectId) : ""))
+        .filter(Boolean);
 
       const accessibleGoalIds = links
         .filter(
           (l) =>
-            (l.taskId && userTaskIds.includes(l.taskId.toString())) ||
-            (l.projectId && userProjectIdsFromTasks.includes(l.projectId.toString())),
+            (l.taskId && userTaskIds.includes(String(l.taskId))) ||
+            (l.projectId && userProjectIdsFromTasks.includes(String(l.projectId))),
         )
         .map((l) => l.goalId);
 
       filter.$or = [
         { ownerId: req.user._id },
-        ...(accessibleGoalIds.length > 0 ? [{ _id: { $in: accessibleGoalIds } }] : []),
+        ...(accessibleGoalIds.length > 0
+          ? [{ _id: { $in: accessibleGoalIds } }]
+          : []),
       ];
     }
 
     const isSearch = Boolean(search);
-
-    if (isSearch) {
-      filter.$text = { $search: search as string };
-    }
-    if (timeframe) {
-      filter.timeframe = timeframe;
-    }
-    if (status) {
-      filter.status = status;
-    }
-    if (category) {
-      filter.category = category;
-    }
-    if (ownerId) {
-      filter.ownerId = ownerId;
-    }
+    if (isSearch) filter.$text = { $search: String(search) };
+    if (timeframe) filter.timeframe = timeframe;
+    if (status) filter.status = status;
+    if (category) filter.category = category;
+    if (ownerId) filter.ownerId = ownerId;
 
     const projection = isSearch ? { score: { $meta: "textScore" } } : {};
     const sortOptions: any = isSearch
@@ -89,7 +90,7 @@ export const listGoals = async (
           page,
           limit,
           total,
-          totalPages: Math.ceil(total / limit),
+          totalPages: Math.ceil(total / limit) || 1,
         },
       },
     });
@@ -103,39 +104,34 @@ export const getGoalById = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const goal = await Goal.findOne({ _id: req.params.id, orgId: req.orgId }).populate("ownerId", "name email profileImageUrl");
+    const goal = await Goal.findById(req.params.id).populate(
+      "ownerId",
+      "name email profileImageUrl",
+    );
     if (!goal) {
       res.status(404).json({ message: "Goal not found" });
       return;
     }
 
-    const links = await GoalLink.find({ orgId: req.orgId, goalId: goal._id });
+    const links = await GoalLink.find({ goalId: goal._id });
     const projectIds = links.filter((l) => l.projectId).map((l) => l.projectId);
     const taskIds = links.filter((l) => l.taskId).map((l) => l.taskId);
 
-    const linkedProjects = projectIds.length
-      ? await Project.find({
-          orgId: req.orgId,
-          _id: { $in: projectIds },
-        }).select("name status")
-      : [];
-    const linkedTasks = taskIds.length
-      ? await Task.find({ orgId: req.orgId, _id: { $in: taskIds } }).select(
-          "title status priority dueDate",
-        )
-      : [];
+    const [linkedProjects, linkedTasks] = await Promise.all([
+      projectIds.length
+        ? Project.find({ _id: { $in: projectIds } }).select("name status")
+        : Promise.resolve([]),
+      taskIds.length
+        ? Task.find({ _id: { $in: taskIds } }).select(
+            "title status priority dueDate",
+          )
+        : Promise.resolve([]),
+    ]);
 
-    res
-      .status(200)
-      .json({
-        message: "Goal fetched successfully",
-        data: { goal, linkedProjects, linkedTasks },
-      });
+    res.status(200).json({
+      message: "Goal fetched successfully",
+      data: { goal, linkedProjects, linkedTasks },
+    });
   } catch (error: any) {
     res.status(500).json({ message: error.message });
   }
@@ -146,8 +142,8 @@ export const createGoal = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
+    if (!req.user) {
+      res.status(401).json({ message: "Authentication required" });
       return;
     }
 
@@ -171,7 +167,6 @@ export const createGoal = async (
     }
 
     const goal = await Goal.create({
-      orgId: req.orgId,
       title: String(title).trim(),
       objective: objective ? String(objective).trim() : undefined,
       metric: metric ? String(metric).trim() : undefined,
@@ -186,9 +181,14 @@ export const createGoal = async (
       endDate,
     });
 
-    const populatedGoal = await goal.populate("ownerId", "name email profileImageUrl");
+    const populatedGoal = await goal.populate(
+      "ownerId",
+      "name email profileImageUrl",
+    );
 
-    res.status(201).json({ message: "Goal created successfully", data: populatedGoal });
+    res
+      .status(201)
+      .json({ message: "Goal created successfully", data: populatedGoal });
   } catch (error: any) {
     res.status(500).json({ message: error.message });
   }
@@ -199,12 +199,7 @@ export const updateGoal = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const goal = await Goal.findOne({ _id: req.params.id, orgId: req.orgId });
+    const goal = await Goal.findById(req.params.id);
     if (!goal) {
       res.status(404).json({ message: "Goal not found" });
       return;
@@ -224,7 +219,10 @@ export const updateGoal = async (
     goal.endDate = req.body.endDate ?? goal.endDate;
 
     const updated = await goal.save();
-    const populated = await updated.populate("ownerId", "name email profileImageUrl");
+    const populated = await updated.populate(
+      "ownerId",
+      "name email profileImageUrl",
+    );
     res
       .status(200)
       .json({ message: "Goal updated successfully", data: populated });
@@ -238,22 +236,16 @@ export const deleteGoal = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
-    const goal = await Goal.findOne({ _id: req.params.id, orgId: req.orgId });
+    const goal = await Goal.findById(req.params.id);
     if (!goal) {
       res.status(404).json({ message: "Goal not found" });
       return;
     }
 
-    await GoalLink.deleteMany({ orgId: req.orgId, goalId: goal._id });
-    await Task.updateMany(
-      { orgId: req.orgId },
-      { $pull: { goalIds: goal._id } },
-    );
+    await Promise.all([
+      GoalLink.deleteMany({ goalId: goal._id }),
+      Task.updateMany({}, { $pull: { goalIds: goal._id } }),
+    ]);
     await goal.deleteOne();
 
     res.status(200).json({ message: "Goal deleted successfully" });
@@ -267,18 +259,15 @@ export const linkGoalToProject = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
     const { projectId } = req.body;
-    const goal = await Goal.findOne({ _id: req.params.id, orgId: req.orgId });
+    const [goal, project] = await Promise.all([
+      Goal.findById(req.params.id),
+      Project.findById(projectId),
+    ]);
     if (!goal) {
       res.status(404).json({ message: "Goal not found" });
       return;
     }
-    const project = await Project.findOne({ _id: projectId, orgId: req.orgId });
     if (!project) {
       res.status(404).json({ message: "Project not found" });
       return;
@@ -286,14 +275,12 @@ export const linkGoalToProject = async (
 
     const link = await GoalLink.findOneAndUpdate(
       {
-        orgId: req.orgId,
         goalId: goal._id,
         projectId: project._id,
         linkType: "GoalToProject",
       },
       {
         $setOnInsert: {
-          orgId: req.orgId,
           goalId: goal._id,
           projectId: project._id,
           linkType: "GoalToProject",
@@ -313,14 +300,8 @@ export const unlinkGoalFromProject = async (
   res: Response,
 ): Promise<void> => {
   try {
-    if (!req.orgId) {
-      res.status(400).json({ message: "Organization context is required" });
-      return;
-    }
-
     const { projectId } = req.body;
     await GoalLink.deleteOne({
-      orgId: req.orgId,
       goalId: req.params.id,
       projectId,
       linkType: "GoalToProject",
