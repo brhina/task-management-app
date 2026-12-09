@@ -14,22 +14,28 @@ import {
   Area,
 } from 'recharts';
 import { TrendingUp, PieChart as PieIcon, Activity } from 'lucide-react';
+import type {
+  ReportTrendsData,
+  ReportSummary,
+  ReportCfdPoint,
+  ChartTooltipProps,
+} from './types';
 
 interface TrendsAnalyticsProps {
-  trends: any;
-  summary: any;
-  cfd: any[];
+  trends: ReportTrendsData | null;
+  summary: ReportSummary | null;
+  cfd: ReportCfdPoint[];
   loading?: boolean;
 }
 
 const STATUS_COLORS = ['#94a3b8', '#3b82f6', '#a855f7', '#10b981'];
 
-const CustomTooltip = ({ active, payload, label }: any) => {
+const CustomTooltip = ({ active, payload, label }: ChartTooltipProps) => {
   if (active && payload && payload.length) {
     return (
       <div className="bg-slate-800 text-white px-3 py-2 rounded-lg text-xs shadow-lg border border-slate-700">
         <p className="font-semibold text-slate-300 mb-1">{label}</p>
-        {payload.map((entry: any, index: number) => (
+        {payload.map((entry, index) => (
           <div key={`item-${index}`} className="flex items-center gap-2 my-0.5">
             <div
               className="w-2.5 h-2.5 rounded-full"
@@ -74,9 +80,6 @@ export const TrendsAnalytics: React.FC<TrendsAnalyticsProps> = ({
                 <TrendingUp className="w-4 h-4 text-primary" />
                 Completion Trends (30 Days)
               </h3>
-              <p className="text-xs text-slate-500">
-                Created vs Completed tasks over time
-              </p>
             </div>
             <div className="flex items-center gap-4 text-xs font-medium">
               <div className="flex items-center gap-1.5">
@@ -138,13 +141,10 @@ export const TrendsAnalytics: React.FC<TrendsAnalyticsProps> = ({
         {/* Status Distribution (1 col) */}
         <div className="card p-5 flex flex-col justify-between">
           <div>
-            <h3 className="text-sm font-semibold text-slate-800 flex items-center gap-2 mb-1">
+            <h3 className="text-sm font-semibold text-slate-800 flex items-center gap-2 mb-3">
               <PieIcon className="w-4 h-4 text-primary" />
               Status Distribution
             </h3>
-            <p className="text-xs text-slate-500 mb-2">
-              Breakdown of tasks by workflow state
-            </p>
           </div>
 
           <div className="h-48 relative flex items-center justify-center">
@@ -204,18 +204,15 @@ export const TrendsAnalytics: React.FC<TrendsAnalyticsProps> = ({
       </div>
 
       {/* Lower full-width section: Cumulative Flow Diagram */}
-      <div className="card p-5">
-        <div className="flex items-center justify-between mb-4">
+      <div className="card p-4 sm:p-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
           <div>
             <h3 className="text-sm font-semibold text-slate-800 flex items-center gap-2">
               <Activity className="w-4 h-4 text-primary" />
               Cumulative Flow (30 Days)
             </h3>
-            <p className="text-xs text-slate-500">
-              Work-in-progress bottleneck identification across task lifecycle
-            </p>
           </div>
-          <div className="hidden sm:flex items-center gap-3 text-xs font-medium">
+          <div className="flex flex-wrap items-center gap-3 text-xs font-medium">
             <span className="flex items-center gap-1 text-slate-500">
               <span className="w-2.5 h-2.5 rounded bg-[#94a3b8]" /> Pending
             </span>

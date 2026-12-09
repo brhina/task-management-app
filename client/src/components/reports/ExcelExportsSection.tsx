@@ -103,9 +103,6 @@ export const ExcelExportsSection: React.FC<ExcelExportsSectionProps> = ({
             <h3 className="text-sm font-semibold text-slate-800">
               Export Filters & Parameters
             </h3>
-            <p className="text-xs text-slate-500">
-              Narrow down export data by date boundaries, task status, or priority level
-            </p>
           </div>
         </div>
 
@@ -200,13 +197,21 @@ export const ExcelExportsSection: React.FC<ExcelExportsSectionProps> = ({
                 </p>
 
                 {report.stats.length > 0 && (
-                  <div className="grid grid-cols-3 gap-2 bg-gray-50 rounded-xl p-3 mb-4">
+                  <div
+                    className={`grid gap-2 bg-gray-50 rounded-xl p-3 mb-4 ${
+                      report.stats.length === 1
+                        ? 'grid-cols-1'
+                        : report.stats.length === 2
+                          ? 'grid-cols-2'
+                          : 'grid-cols-3'
+                    }`}
+                  >
                     {report.stats.map((stat, idx) => (
                       <div key={idx} className="text-center">
                         <div className="text-sm font-bold text-slate-800 tabular-nums">
                           {stat.value}
                         </div>
-                        <div className="text-[9px] uppercase font-semibold text-slate-400">
+                        <div className="text-[9px] uppercase font-semibold text-slate-500">
                           {stat.label}
                         </div>
                       </div>

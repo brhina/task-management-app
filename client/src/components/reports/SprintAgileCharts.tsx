@@ -11,31 +11,22 @@ import {
   Bar,
 } from 'recharts';
 import { Flame, BarChart2, Calendar, Target } from 'lucide-react';
-
-interface Sprint {
-  sprintId: string;
-  name: string;
-  status: string;
-  velocityHours?: number;
-  plannedHours?: number;
-  startDate?: string;
-  endDate?: string;
-}
+import type { ReportSprint, ReportBurndownData, ChartTooltipProps } from './types';
 
 interface SprintAgileChartsProps {
-  sprints: Sprint[];
+  sprints: ReportSprint[];
   selectedSprint: string;
   onSelectSprint: (sprintId: string) => void;
-  burndown: any;
+  burndown: ReportBurndownData | null;
   loading?: boolean;
 }
 
-const CustomTooltip = ({ active, payload, label }: any) => {
+const CustomTooltip = ({ active, payload, label }: ChartTooltipProps) => {
   if (active && payload && payload.length) {
     return (
       <div className="bg-slate-900/90 backdrop-blur-md text-white px-3 py-2 rounded-lg text-xs shadow-xl border border-slate-700">
         <p className="font-semibold text-slate-300 mb-1">{label}</p>
-        {payload.map((entry: any, index: number) => (
+        {payload.map((entry, index) => (
           <div key={`item-${index}`} className="flex items-center gap-2 my-0.5">
             <div
               className="w-2.5 h-2.5 rounded-full"
@@ -56,7 +47,6 @@ export const SprintAgileCharts: React.FC<SprintAgileChartsProps> = ({
   selectedSprint,
   onSelectSprint,
   burndown,
-  loading = false,
 }) => {
   const activeSprintObj = sprints.find((s) => s.sprintId === selectedSprint) || sprints[0];
 
@@ -70,9 +60,6 @@ export const SprintAgileCharts: React.FC<SprintAgileChartsProps> = ({
               <Target className="w-5 h-5 text-primary" />
               Sprint Performance & Velocity
             </h3>
-            <p className="text-xs text-slate-500">
-              Track effort burndown and historical velocity across sprints
-            </p>
           </div>
 
           <div className="flex items-center gap-3">
@@ -130,18 +117,15 @@ export const SprintAgileCharts: React.FC<SprintAgileChartsProps> = ({
       {/* Grid of Burndown & Velocity */}
       <div className="grid lg:grid-cols-2 gap-6">
         {/* Sprint Burndown */}
-        <div className="card p-5">
-          <div className="flex items-center justify-between mb-4">
+        <div className="card p-4 sm:p-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
             <div>
               <h3 className="text-sm font-semibold text-slate-800 flex items-center gap-2">
                 <Flame className="w-4 h-4 text-rose-500" />
                 Sprint Burndown Chart
               </h3>
-              <p className="text-xs text-slate-500">
-                Ideal trajectory vs remaining effort hours
-              </p>
             </div>
-            <div className="flex items-center gap-3 text-xs font-medium">
+            <div className="flex flex-wrap items-center gap-3 text-xs font-medium">
               <span className="flex items-center gap-1 text-slate-500">
                 <span className="w-2.5 h-2.5 rounded bg-rose-500" /> Remaining
               </span>
@@ -197,18 +181,15 @@ export const SprintAgileCharts: React.FC<SprintAgileChartsProps> = ({
         </div>
 
         {/* Velocity History */}
-        <div className="card p-5">
-          <div className="flex items-center justify-between mb-4">
+        <div className="card p-4 sm:p-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
             <div>
               <h3 className="text-sm font-semibold text-slate-800 flex items-center gap-2">
                 <BarChart2 className="w-4 h-4 text-primary" />
                 Sprint Velocity History
               </h3>
-              <p className="text-xs text-slate-500">
-                Planned hours vs actual completed hours per sprint
-              </p>
             </div>
-            <div className="flex items-center gap-3 text-xs font-medium">
+            <div className="flex flex-wrap items-center gap-3 text-xs font-medium">
               <span className="flex items-center gap-1 text-slate-500">
                 <span className="w-2.5 h-2.5 rounded bg-primary" /> Completed Velocity
               </span>

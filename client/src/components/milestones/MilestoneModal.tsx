@@ -1,7 +1,8 @@
 import React, { useState, useEffect, type FormEvent } from 'react';
 import { Calendar, Target, AlertCircle, Trash2, CheckCircle2, CheckSquare } from 'lucide-react';
 import Modal from '../common/Modal';
-import api from '../../utils/axios';
+import ConfirmModal from '../common/ConfirmModal';
+import api, { getApiErrorMessage } from '../../utils/axios';
 import { apiPaths } from '../../utils/apiPaths';
 import type { Milestone, Task } from '../../types';
 
@@ -29,6 +30,7 @@ export const MilestoneModal: React.FC<MilestoneModalProps> = ({
   const [status, setStatus] = useState<'Planned' | 'In Progress' | 'Completed' | 'At Risk'>('Planned');
   const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -81,42 +83,41 @@ export const MilestoneModal: React.FC<MilestoneModalProps> = ({
       }
       onSuccess();
       onClose();
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to save milestone.');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to save milestone.'));
     } finally {
       setLoading(false);
     }
   };
 
   const handleDelete = async () => {
-    if (!milestone || !window.confirm(`Are you sure you want to delete milestone "${milestone.title}"?`)) {
-      return;
-    }
+    if (!milestone) return;
     setLoading(true);
     try {
       await api.delete(apiPaths.MILESTONES.DELETE.replace(':id', milestone._id));
+      setConfirmDeleteOpen(false);
       onSuccess();
       onClose();
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to delete milestone.');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to delete milestone.'));
     } finally {
       setLoading(false);
     }
   };
 
   return (
+    <>
     <Modal
       isOpen={isOpen}
       onClose={onClose}
       title={isEditing ? `Edit Milestone: ${milestone?.title}` : 'Create New Milestone'}
-      subtitle={isEditing ? 'Update deliverable target date and linked tasks' : 'Establish key project deliverable, deadline, and associate tasks'}
       footer={
         <div className="flex items-center justify-between w-full">
           <div>
             {isEditing && (
               <button
                 type="button"
-                onClick={handleDelete}
+                onClick={() => setConfirmDeleteOpen(true)}
                 disabled={loading}
                 className="px-3 py-1.5 text-xs font-medium text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors flex items-center gap-1.5"
               >
@@ -190,7 +191,7 @@ export const MilestoneModal: React.FC<MilestoneModalProps> = ({
           />
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label htmlFor="milestone-target-date" className="block text-xs font-medium text-slate-700 mb-1 flex items-center gap-1">
               <Calendar className="w-3.5 h-3.5 text-slate-400" /> Target Date <span className="text-rose-500">*</span>
@@ -213,7 +214,7 @@ export const MilestoneModal: React.FC<MilestoneModalProps> = ({
               id="milestone-status"
               className="input-field w-full text-sm"
               value={status}
-              onChange={(e) => setStatus(e.target.value as any)}
+              onChange={(e) => setStatus(e.target.value as 'Planned' | 'In Progress' | 'Completed' | 'At Risk')}
             >
               <option value="Planned">Planned</option>
               <option value="In Progress">In Progress</option>
@@ -241,7 +242,7 @@ export const MilestoneModal: React.FC<MilestoneModalProps> = ({
                   <label
                     key={t._id}
                     className={`flex items-center justify-between p-1.5 rounded text-xs cursor-pointer transition-colors ${
-                      isSelected ? 'bg-cyan-50 border border-cyan-200 text-cyan-900 font-medium' : 'hover:bg-slate-100 text-slate-700'
+                      isSelected ? 'bg-primary-light/60 border border-primary/25 text-slate-900 font-medium' : 'hover:bg-slate-100 text-slate-700'
                     }`}
                   >
                     <div className="flex items-center gap-2 truncate">
@@ -249,7 +250,7 @@ export const MilestoneModal: React.FC<MilestoneModalProps> = ({
                         type="checkbox"
                         checked={isSelected}
                         onChange={() => toggleTaskSelection(t._id)}
-                        className="rounded border-slate-300 text-cyan-600 focus:ring-cyan-500 h-3.5 w-3.5"
+                        className="rounded border-slate-300 text-primary focus:ring-primary/30 h-3.5 w-3.5"
                       />
                       <span className="truncate">{t.title}</span>
                     </div>
@@ -264,6 +265,17 @@ export const MilestoneModal: React.FC<MilestoneModalProps> = ({
         )}
       </form>
     </Modal>
+    <ConfirmModal
+      isOpen={confirmDeleteOpen}
+      onClose={() => setConfirmDeleteOpen(false)}
+      onConfirm={handleDelete}
+      title="Delete Milestone"
+      message={`Are you sure you want to delete milestone "${milestone?.title || 'this milestone'}"?`}
+      confirmText="Delete Milestone"
+      variant="danger"
+      loading={loading}
+    />
+    </>
   );
 };
 
