@@ -106,37 +106,38 @@ export default function TaskComments({ taskId, members, canDelete = false, canPo
     typeof c.userId === 'object' ? c.userId.name : 'User';
 
   return (
-    <div className="rounded-2xl border border-gray-200/60 bg-gray-100/40 p-4">
-      <h3 className="text-sm font-semibold text-slate-700 mb-3 flex items-center gap-2">
-        <MessageSquare className="w-4 h-4" /> Comments
+    <div className="card space-y-4">
+      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-2">
+        <MessageSquare className="w-4 h-4 text-primary" /> Discussion ({comments.length})
       </h3>
       {loading ? (
         <p className="text-sm text-slate-500">Loading...</p>
       ) : (
-        <ul className="space-y-3 mb-4 max-h-64 overflow-y-auto">
+        <ul className="space-y-3 max-h-72 overflow-y-auto">
           {comments.length === 0 && (
-            <li className="text-sm text-slate-500">No comments yet.</li>
+            <li className="text-xs text-slate-400 italic">No comments yet. Start a conversation below.</li>
           )}
           {comments.map((c) => (
-            <li key={c._id} className="text-sm border-b border-gray-200 pb-2">
-              <div className="flex justify-between gap-2">
-                <span className="font-medium text-slate-600">{authorName(c)}</span>
+            <li key={c._id} className="text-sm bg-slate-50/70 border border-slate-200/70 rounded-xl p-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="font-semibold text-xs text-slate-800">{authorName(c)}</span>
                 <div className="flex items-center gap-2">
-                  <span className="text-xs text-slate-500">
+                  <span className="text-[11px] text-slate-400">
                     {new Date(c.createdAt).toLocaleString()}
                   </span>
                   {canDelete && (
                     <button
                       type="button"
                       onClick={() => handleDelete(c._id)}
-                      className="text-slate-500 hover:text-red-400"
+                      className="text-slate-400 hover:text-rose-600 transition-colors"
+                      aria-label="Delete comment"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   )}
                 </div>
               </div>
-              <p className="text-slate-500 mt-1">
+              <p className="text-xs sm:text-sm text-slate-700 mt-1.5 leading-relaxed">
                 <MentionText text={c.content} />
               </p>
             </li>
@@ -145,7 +146,7 @@ export default function TaskComments({ taskId, members, canDelete = false, canPo
       )}
       {canPost && (
         <form onSubmit={handleSubmit} className="relative">
-          <div className="flex items-stretch rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden focus-within:ring-2 focus-within:ring-indigo-500/20 focus-within:border-indigo-500 transition-all">
+          <div className="flex flex-col sm:flex-row sm:items-stretch rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden focus-within:ring-2 focus-within:ring-primary/20 focus-within:border-primary transition-all">
             <textarea
               value={content}
               onChange={(e) => onChange(e.target.value)}
@@ -162,7 +163,7 @@ export default function TaskComments({ taskId, members, canDelete = false, canPo
             <button
               type="submit"
               disabled={submitting || !content.trim()}
-              className="self-end my-2 mr-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs inline-flex items-center gap-1.5 shadow-sm disabled:opacity-50 transition-colors shrink-0"
+              className="btn-primary m-2 text-xs shrink-0 justify-center disabled:opacity-50"
             >
               <Send className="w-3.5 h-3.5" /> Post
             </button>
@@ -173,7 +174,7 @@ export default function TaskComments({ taskId, members, canDelete = false, canPo
                 <li key={m._id}>
                   <button
                     type="button"
-                    className="w-full text-left px-3 py-1.5 text-xs text-slate-700 font-medium hover:bg-indigo-50 hover:text-indigo-600 transition-colors"
+                    className="w-full text-left px-3 py-1.5 text-xs text-slate-700 font-medium hover:bg-primary-light hover:text-primary transition-colors"
                     onClick={() => insertMention(m.name)}
                   >
                     @{m.name}

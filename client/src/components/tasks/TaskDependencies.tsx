@@ -1,15 +1,32 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { GitCommit, ShieldAlert, ArrowRight, Plus, Trash2 } from 'lucide-react';
-import api from '../../utils/axios';
+import api, { getApiErrorMessage } from '../../utils/axios';
 import { apiPaths } from '../../utils/apiPaths';
-import type { Task } from '../../types';
+import type { Task, TaskStatus } from '../../types';
 import { getStatusColor } from '../../constants/taskStatus';
 import ConfirmModal from '../common/ConfirmModal';
 
+export type TaskDependencyRef =
+  | { _id: string; title?: string; status?: TaskStatus }
+  | string;
+
+export interface TaskDependencyItem {
+  _id: string;
+  fromTaskId: TaskDependencyRef;
+  toTaskId: TaskDependencyRef;
+  type?: string;
+}
+
+const getDepId = (ref: TaskDependencyRef): string =>
+  typeof ref === 'object' && ref !== null ? ref._id : String(ref || '');
+
+const getDepObj = (ref: TaskDependencyRef): { _id?: string; title?: string; status?: TaskStatus } | null =>
+  typeof ref === 'object' && ref !== null ? ref : null;
+
 interface Props {
   taskId: string;
-  dependencies: any[];
+  dependencies: TaskDependencyItem[];
   tasksForDeps: Task[];
   canEdit: boolean;
   onUpdated: () => void;
@@ -26,12 +43,8 @@ export default function TaskDependencies({
   const [addingDep, setAddingDep] = useState(false);
   const [error, setError] = useState('');
 
-  const blockedBy = dependencies.filter(
-    (d) => String((d.toTaskId as any)?._id || d.toTaskId) === taskId
-  );
-  const blocking = dependencies.filter(
-    (d) => String((d.fromTaskId as any)?._id || d.fromTaskId) === taskId
-  );
+  const blockedBy = dependencies.filter((d) => getDepId(d.toTaskId) === taskId);
+  const blocking = dependencies.filter((d) => getDepId(d.fromTaskId) === taskId);
 
   const handleAddPrereq = async () => {
     if (!taskId || !prereqToAdd) return;
@@ -45,8 +58,8 @@ export default function TaskDependencies({
       });
       setPrereqToAdd('');
       onUpdated();
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to add dependency');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to add dependency'));
     } finally {
       setAddingDep(false);
     }
@@ -73,8 +86,8 @@ export default function TaskDependencies({
       setError('');
       await api.delete(apiPaths.DEPENDENCIES.DELETE.replace(':id', deleteDepModal.depId));
       onUpdated();
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to remove dependency');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to remove dependency'));
     } finally {
       setDeleteDepModal({ isOpen: false, depId: '', loading: false });
     }
@@ -91,7 +104,6 @@ export default function TaskDependencies({
             <h3 className="text-base font-bold text-slate-800 flex items-center gap-2">
               Dependencies
             </h3>
-            <p className="text-xs text-slate-500">Track task prerequisites and downstream blockers</p>
           </div>
         </div>
         {(blockedBy.length > 0 || blocking.length > 0) && (
@@ -120,8 +132,8 @@ export default function TaskDependencies({
             </div>
           ) : (
             <div className="space-y-2">
-              {blockedBy.map((d: any) => {
-                const targetTask = d.fromTaskId;
+              {blockedBy.map((d) => {
+                const targetTask = getDepObj(d.fromTaskId);
                 return (
                   <div
                     key={d._id}
@@ -129,7 +141,7 @@ export default function TaskDependencies({
                   >
                     <div className="min-w-0 flex-1">
                       <Link
-                        to={`/tasks/${targetTask?._id || targetTask}`}
+                        to={`/tasks/${getDepId(d.fromTaskId)}`}
                         className="text-xs font-semibold text-slate-800 hover:text-indigo-600 truncate block"
                       >
                         {targetTask?.title || 'Unknown Task'}
@@ -137,7 +149,7 @@ export default function TaskDependencies({
                       <div className="flex items-center gap-2 mt-1">
                         <span
                           className={`px-1.5 py-0.5 text-[10px] font-semibold rounded-md ${getStatusColor(
-                            targetTask?.status
+                            targetTask?.status || ''
                           )}`}
                         >
                           {targetTask?.status || 'Unknown'}
@@ -164,7 +176,7 @@ export default function TaskDependencies({
         {/* Blocking */}
         <div className="space-y-2">
           <div className="text-xs font-semibold text-slate-500 uppercase tracking-wide flex items-center gap-1.5">
-            <ArrowRight className="w-3.5 h-3.5 text-indigo-500" />
+            <ArrowRight className="w-3.5 h-3.5 text-primary" />
             Blocking (Downstream Tasks)
           </div>
           {blocking.length === 0 ? (
@@ -173,24 +185,24 @@ export default function TaskDependencies({
             </div>
           ) : (
             <div className="space-y-2">
-              {blocking.map((d: any) => {
-                const targetTask = d.toTaskId;
+              {blocking.map((d) => {
+                const targetTask = getDepObj(d.toTaskId);
                 return (
                   <div
                     key={d._id}
-                    className="flex items-center justify-between gap-2 p-3 rounded-xl border border-slate-200 bg-white hover:border-indigo-300 transition-colors"
+                    className="flex items-center justify-between gap-2 p-3 rounded-xl border border-slate-200 bg-white hover:border-primary/40 transition-colors"
                   >
                     <div className="min-w-0 flex-1">
                       <Link
-                        to={`/tasks/${targetTask?._id || targetTask}`}
-                        className="text-xs font-semibold text-slate-800 hover:text-indigo-600 truncate block"
+                        to={`/tasks/${getDepId(d.toTaskId)}`}
+                        className="text-xs font-semibold text-slate-800 hover:text-primary truncate block"
                       >
                         {targetTask?.title || 'Unknown Task'}
                       </Link>
                       <div className="flex items-center gap-2 mt-1">
                         <span
                           className={`px-1.5 py-0.5 text-[10px] font-semibold rounded-md ${getStatusColor(
-                            targetTask?.status
+                            targetTask?.status || ''
                           )}`}
                         >
                           {targetTask?.status || 'Unknown'}
@@ -220,9 +232,9 @@ export default function TaskDependencies({
           <label className="block text-xs font-semibold text-slate-600 mb-1.5">
             Add Prerequisite Task
           </label>
-          <div className="flex gap-2">
+          <div className="flex flex-col sm:flex-row gap-2">
             <select
-              className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+              className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
               value={prereqToAdd}
               onChange={(e) => setPrereqToAdd(e.target.value)}
             >
@@ -237,7 +249,7 @@ export default function TaskDependencies({
                 ))}
             </select>
             <button
-              className="btn-primary px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+              className="btn-primary text-xs justify-center disabled:opacity-50 shrink-0"
               disabled={!prereqToAdd || addingDep}
               onClick={handleAddPrereq}
             >

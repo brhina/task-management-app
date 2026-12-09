@@ -94,25 +94,39 @@ export default function TaskAttachments({ task, onUpdated, canDelete = false, ca
   };
 
   return (
-    <div className="rounded-2xl border border-gray-200/60 bg-gray-100/40 p-4">
-      <h3 className="text-sm font-semibold text-slate-700 mb-3 flex items-center gap-2">
-        <Paperclip className="w-4 h-4" /> Attachments
-      </h3>
-      <ul className="space-y-2 mb-3">
+    <div className="card space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-2">
+          <Paperclip className="w-4 h-4 text-primary" /> Attachments ({attachments.length})
+        </h3>
+        {canUpload && (
+          <label className="btn-secondary text-xs cursor-pointer">
+            {uploading ? 'Uploading…' : 'Upload File'}
+            <input
+              type="file"
+              className="hidden"
+              onChange={handleUpload}
+              disabled={uploading}
+            />
+          </label>
+        )}
+      </div>
+
+      <ul className="space-y-2">
         {attachments.length === 0 && (
-          <li className="text-sm text-slate-500">No files attached.</li>
+          <li className="text-xs text-slate-400 italic py-2">No files attached yet.</li>
         )}
         {attachments.map((a) => (
           <li
             key={a._id}
-            className="flex items-center justify-between gap-2 text-sm text-slate-600"
+            className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50/70 border border-slate-200/80 text-xs sm:text-sm text-slate-700"
           >
-            <span className="truncate">{a.name}</span>
-            <div className="flex items-center gap-2 shrink-0">
+            <span className="truncate font-medium">{a.name}</span>
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={() => setPreview(a)}
-                className="text-cyan-400 hover:text-cyan-300"
+                className="p-1.5 rounded-lg text-primary hover:bg-primary-light transition-colors"
                 title="Preview"
               >
                 <Eye className="w-4 h-4" />
@@ -121,7 +135,8 @@ export default function TaskAttachments({ task, onUpdated, canDelete = false, ca
                 <button
                   type="button"
                   onClick={() => handleDelete(a._id)}
-                  className="text-slate-500 hover:text-red-400"
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                  title="Remove"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -130,49 +145,38 @@ export default function TaskAttachments({ task, onUpdated, canDelete = false, ca
           </li>
         ))}
       </ul>
-      {canUpload && (
-        <label className="inline-flex items-center gap-2 rounded-lg border border-slate-600 px-3 py-1.5 text-sm text-slate-600 cursor-pointer hover:bg-white">
-          {uploading ? 'Uploading…' : 'Upload file'}
-          <input
-            type="file"
-            className="hidden"
-            onChange={handleUpload}
-            disabled={uploading}
-          />
-        </label>
-      )}
 
       {preview && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-          <div className="bg-gray-100 rounded-2xl max-w-3xl w-full max-h-[90vh] overflow-auto p-4 relative">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white border border-gray-200 shadow-2xl rounded-2xl max-w-3xl w-full max-h-[90vh] overflow-auto p-4 sm:p-5 relative">
             <button
               type="button"
-              className="absolute top-3 right-3 text-slate-500 hover:text-slate-800"
+              className="absolute top-3.5 right-3.5 p-1 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors"
               onClick={() => setPreview(null)}
             >
               <X className="w-5 h-5" />
             </button>
-            <h4 className="text-slate-700 mb-3 pr-8">{preview.name}</h4>
+            <h4 className="text-sm font-bold text-slate-800 mb-3 pr-8 truncate">{preview.name}</h4>
             {preview.mimeType.startsWith('image/') ? (
               <img
                 src={resolveUrl(preview.url)}
                 alt={preview.name}
-                className="max-w-full rounded-lg"
+                className="max-w-full rounded-xl border border-gray-200"
               />
             ) : preview.mimeType === 'application/pdf' ? (
               <iframe
                 src={resolveUrl(preview.url)}
                 title={preview.name}
-                className="w-full h-[70vh] rounded-lg bg-white"
+                className="w-full h-[70vh] rounded-xl border border-gray-200 bg-white"
               />
             ) : (
               <a
                 href={resolveUrl(preview.url)}
                 target="_blank"
                 rel="noreferrer"
-                className="text-cyan-400 underline"
+                className="btn-primary text-xs inline-flex"
               >
-                Download / open file
+                Download / Open File
               </a>
             )}
           </div>

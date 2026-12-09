@@ -1,7 +1,8 @@
 import React, { useState, useEffect, type FormEvent } from 'react';
 import { Calendar, Clock, AlertCircle, Trash2, CheckCircle2, Sparkles } from 'lucide-react';
 import Modal from '../common/Modal';
-import api from '../../utils/axios';
+import ConfirmModal from '../common/ConfirmModal';
+import api, { getApiErrorMessage } from '../../utils/axios';
 import { apiPaths } from '../../utils/apiPaths';
 import type { Sprint } from '../../types';
 
@@ -29,6 +30,7 @@ export const SprintModal: React.FC<SprintModalProps> = ({
   const [capacityHours, setCapacityHours] = useState(80);
   const [status, setStatus] = useState<'Planned' | 'Active' | 'Completed' | 'Cancelled'>('Planned');
   const [loading, setLoading] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -83,42 +85,41 @@ export const SprintModal: React.FC<SprintModalProps> = ({
       }
       onSuccess();
       onClose();
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to save sprint.');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to save sprint.'));
     } finally {
       setLoading(false);
     }
   };
 
   const handleDelete = async () => {
-    if (!sprint || !window.confirm(`Are you sure you want to delete "${sprint.name}"? Tasks assigned to this sprint will become unassigned.`)) {
-      return;
-    }
+    if (!sprint) return;
     setLoading(true);
     try {
       await api.delete(apiPaths.SPRINTS.DELETE.replace(':id', sprint._id));
+      setConfirmDeleteOpen(false);
       onSuccess();
       onClose();
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to delete sprint.');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to delete sprint.'));
     } finally {
       setLoading(false);
     }
   };
 
   return (
+    <>
     <Modal
       isOpen={isOpen}
       onClose={onClose}
       title={isEditing ? `Edit Sprint: ${sprint?.name}` : 'Create New Sprint'}
-      subtitle={isEditing ? 'Update iteration timeline and capacity settings' : 'Define iteration parameters, duration, and team capacity'}
       footer={
         <div className="flex items-center justify-between w-full">
           <div>
             {isEditing && (
               <button
                 type="button"
-                onClick={handleDelete}
+                onClick={() => setConfirmDeleteOpen(true)}
                 disabled={loading}
                 className="px-3 py-1.5 text-xs font-medium text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors flex items-center gap-1.5"
               >
@@ -185,10 +186,10 @@ export const SprintModal: React.FC<SprintModalProps> = ({
               Quick Duration Presets
             </label>
             <span className="text-[11px] text-slate-400 flex items-center gap-1">
-              <Sparkles className="w-3 h-3 text-cyan-500" /> Auto-calculate end date
+              <Sparkles className="w-3 h-3 text-primary" /> Auto-calculate end date
             </span>
           </div>
-          <div className="grid grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {[
               { label: '1 Week', weeks: 1 },
               { label: '2 Weeks', weeks: 2 },
@@ -199,7 +200,7 @@ export const SprintModal: React.FC<SprintModalProps> = ({
                 key={p.weeks}
                 type="button"
                 onClick={() => applyPresetWeeks(p.weeks)}
-                className="px-2 py-1.5 text-xs font-medium border border-slate-200 rounded-lg hover:border-cyan-500 hover:text-cyan-600 hover:bg-cyan-50/50 transition-colors text-slate-600 bg-white"
+                className="px-2 py-1.5 text-xs font-medium border border-slate-200 rounded-lg hover:border-primary hover:text-primary hover:bg-primary-light/50 transition-colors text-slate-600 bg-white"
               >
                 {p.label}
               </button>
@@ -208,7 +209,7 @@ export const SprintModal: React.FC<SprintModalProps> = ({
         </div>
 
         {/* Date Controls */}
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label htmlFor="sprint-start-date" className="block text-xs font-medium text-slate-700 mb-1 flex items-center gap-1">
               <Calendar className="w-3.5 h-3.5 text-slate-400" /> Start Date
@@ -238,7 +239,7 @@ export const SprintModal: React.FC<SprintModalProps> = ({
         </div>
 
         {/* Capacity & Status */}
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label htmlFor="sprint-capacity" className="block text-xs font-medium text-slate-700 mb-1 flex items-center gap-1">
               <Clock className="w-3.5 h-3.5 text-slate-400" /> Capacity (Hours)
@@ -266,7 +267,7 @@ export const SprintModal: React.FC<SprintModalProps> = ({
               id="sprint-status"
               className="input-field w-full text-sm"
               value={status}
-              onChange={(e) => setStatus(e.target.value as any)}
+              onChange={(e) => setStatus(e.target.value as 'Planned' | 'Active' | 'Completed' | 'Cancelled')}
             >
               <option value="Planned">Planned</option>
               <option value="Active">Active</option>
@@ -277,6 +278,17 @@ export const SprintModal: React.FC<SprintModalProps> = ({
         </div>
       </form>
     </Modal>
+    <ConfirmModal
+      isOpen={confirmDeleteOpen}
+      onClose={() => setConfirmDeleteOpen(false)}
+      onConfirm={handleDelete}
+      title="Delete Sprint"
+      message={`Delete "${sprint?.name || 'this sprint'}"? Tasks assigned to this sprint will become unassigned.`}
+      confirmText="Delete Sprint"
+      variant="danger"
+      loading={loading}
+    />
+    </>
   );
 };
 

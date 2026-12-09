@@ -70,77 +70,89 @@ export default function TaskTimeTracking({ taskId, canEdit = true }: Props) {
   };
 
   return (
-    <div className="rounded-2xl border border-gray-200/60 bg-gray-100/40 p-4">
-      <h3 className="text-sm font-semibold text-slate-700 mb-2 flex items-center gap-2">
-        <Timer className="w-4 h-4" /> Time tracking
-      </h3>
-      <p className="text-xs text-slate-500 mb-3">
-        Total logged: <span className="text-slate-600">{reportHours.toFixed(2)}h</span>
-      </p>
-      <div className="flex flex-wrap gap-2 mb-3">
+    <div className="card space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-2">
+          <Timer className="w-4 h-4 text-primary" /> Time Tracking
+        </h3>
+        <span className="text-xs font-semibold text-slate-600 tabular-nums">
+          Total logged: <strong className="text-slate-800">{reportHours.toFixed(2)}h</strong>
+        </span>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3">
         {running ? (
           <button
             type="button"
             onClick={stop}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-red-600/80 px-3 py-1.5 text-sm text-slate-800 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm disabled:opacity-50 transition-colors"
             disabled={!canEdit}
           >
-            <Square className="w-3.5 h-3.5" /> Stop timer
+            <Square className="w-3.5 h-3.5" /> Stop Timer
           </button>
         ) : (
           <button
             type="button"
             onClick={start}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600/80 px-3 py-1.5 text-sm text-slate-800 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm disabled:opacity-50 transition-colors"
             disabled={!canEdit}
           >
-            <Play className="w-3.5 h-3.5" /> Start timer
+            <Play className="w-3.5 h-3.5" /> Start Timer
           </button>
         )}
-        <label className="flex items-center gap-1.5 text-xs text-slate-500">
+        <label className="flex items-center gap-1.5 text-xs font-medium text-slate-600 cursor-pointer">
           <input
             type="checkbox"
             checked={billable}
             onChange={(e) => setBillable(e.target.checked)}
+            className="h-3.5 w-3.5 rounded border-slate-300 text-primary focus:ring-primary/30"
           />
           Billable
         </label>
       </div>
-      <form onSubmit={addManual} className="flex flex-wrap gap-2 mb-3">
+
+      <form onSubmit={addManual} className="flex flex-wrap gap-2">
         <input
           type="number"
           min="0.25"
           step="0.25"
           value={manualHours}
           onChange={(e) => setManualHours(e.target.value)}
-          className="w-20 rounded-lg bg-white border border-gray-200 px-2 py-1 text-sm text-slate-700"
+          className="input-field w-20 text-xs py-1.5"
+          aria-label="Hours"
         />
         <input
           type="text"
-          placeholder="Description"
+          placeholder="Work log note..."
           value={description}
           onChange={(e) => setDescription(e.target.value)}
-          className="flex-1 min-w-[120px] rounded-lg bg-white border border-gray-200 px-2 py-1 text-sm text-slate-700"
+          className="input-field flex-1 min-w-[140px] text-xs py-1.5"
         />
         <button
           type="submit"
-          className="inline-flex items-center gap-1 rounded-lg border border-slate-600 px-2 py-1 text-sm text-slate-600 disabled:opacity-50"
+          className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-50"
           disabled={!canEdit}
         >
-          <Plus className="w-3.5 h-3.5" /> Log
+          <Plus className="w-3.5 h-3.5" /> Log Time
         </button>
       </form>
-      <ul className="space-y-1 max-h-32 overflow-y-auto text-xs text-slate-500">
-        {entries.slice(0, 10).map((e) => (
-          <li key={e._id} className="flex justify-between gap-2">
-            <span>{e.description || 'Time entry'}</span>
-            <span>
-              {formatDuration(e.startTime, e.endTime)}
-              {e.billable ? '' : ' (nb)'}
-            </span>
-          </li>
-        ))}
-      </ul>
+
+      {entries.length > 0 && (
+        <ul className="space-y-1.5 max-h-40 overflow-y-auto pt-2 border-t border-slate-100 text-xs">
+          {entries.slice(0, 10).map((e) => (
+            <li
+              key={e._id}
+              className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-100"
+            >
+              <span className="text-slate-700 truncate">{e.description || 'Time entry'}</span>
+              <span className="font-semibold text-slate-600 tabular-nums shrink-0">
+                {formatDuration(e.startTime, e.endTime)}
+                {e.billable ? '' : ' (nb)'}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

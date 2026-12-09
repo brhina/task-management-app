@@ -1,6 +1,6 @@
 import { useState, useEffect, type FormEvent } from 'react';
 import { X, Calendar, User as UserIcon, Clock, CheckSquare, Plus, Trash2, Save, Tag } from 'lucide-react';
-import api from '../../utils/axios';
+import api, { getApiErrorMessage } from '../../utils/axios';
 import { apiPaths } from '../../utils/apiPaths';
 import type { Task, TodoItem, User, TaskPriority, TaskStatus } from '../../types';
 import { TASK_STATUS, getPriorityColor } from '../../constants/taskStatus';
@@ -62,8 +62,8 @@ export default function SubtaskDetailModal({
         );
         setEffortHours(sub.effortHours || 1);
         setChecklist(sub.todoCheckList || []);
-      } catch (err: any) {
-        setError(err.response?.data?.message || 'Failed to fetch subtask details');
+      } catch (err: unknown) {
+        setError(getApiErrorMessage(err, 'Failed to fetch subtask details'));
       } finally {
         setLoading(false);
       }
@@ -93,8 +93,8 @@ export default function SubtaskDetailModal({
       });
       onUpdated();
       onClose();
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to update subtask');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to update subtask'));
     } finally {
       setSaving(false);
     }
@@ -297,7 +297,7 @@ export default function SubtaskDetailModal({
                       <button
                         type="button"
                         onClick={() => handleDeleteTodo(idx)}
-                        className="opacity-0 group-hover:opacity-100 text-rose-400 hover:text-rose-600 p-0.5 transition-opacity"
+                        className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 text-rose-400 hover:text-rose-600 p-0.5 transition-opacity"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -334,11 +334,11 @@ export default function SubtaskDetailModal({
             </div>
 
             {/* Footer Buttons */}
-            <div className="flex items-center justify-end gap-3 pt-4 border-t border-gray-100">
+            <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2 pt-4 border-t border-gray-100">
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 rounded-xl border border-gray-200 text-xs font-semibold text-slate-600 hover:bg-gray-50 transition-colors"
+                className="btn-secondary text-xs justify-center"
               >
                 Cancel
               </button>
@@ -346,7 +346,7 @@ export default function SubtaskDetailModal({
                 <button
                   type="submit"
                   disabled={saving}
-                  className="btn-primary px-5 py-2 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                  className="btn-primary text-xs justify-center disabled:opacity-50"
                 >
                   <Save className="w-3.5 h-3.5" />
                   {saving ? 'Saving...' : 'Save Changes'}
