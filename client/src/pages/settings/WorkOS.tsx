@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useState } from 'react';
+import { useContext, useEffect, useMemo, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Zap, AlertTriangle, Users, Lightbulb, RefreshCw, Target, TrendingUp,
@@ -6,15 +6,92 @@ import {
   Calendar, ArrowUpRight, Play, ShieldAlert, Sparkles, Check, FileText
 } from 'lucide-react';
 import PageShell from '../../components/common/PageShell';
-import StatCard from '../../components/common/StatCard';
 import NavTabs from '../../components/common/NavTabs';
-import api from '../../utils/axios';
+import api, { getApiErrorMessage } from '../../utils/axios';
 import { apiPaths } from '../../utils/apiPaths';
 import { UserContext } from '../../context/UserContext';
 import { getPriorityColor, getStatusColor } from '../../constants/taskStatus';
 import WorkOSHealthGauge from '../../components/workos/WorkOSHealthGauge';
 import WorkloadHeatmap from '../../components/workos/WorkloadHeatmap';
 import WorkOSActionModal from '../../components/workos/WorkOSActionModal';
+import AutomationRulesPanel from '../../components/workos/AutomationRulesPanel';
+
+interface WorkOSTaskItem {
+  _id: string;
+  title: string;
+  status: string;
+  dueDate?: string;
+  effortHours?: number;
+  blocked?: boolean;
+  assignedTo?: { _id?: string; name?: string } | null;
+  priority?: { score?: number; level?: string };
+  risk?: { score?: number; level?: string; reasons?: string[] };
+}
+
+interface WorkOSActionItem {
+  id: string;
+  type: string;
+  title: string;
+  description: string;
+  targetCount?: number;
+  impactScore?: string;
+}
+
+interface WorkOSScopeRef {
+  _id: string;
+  name: string;
+  status?: string;
+  role?: string;
+}
+
+interface WorkOSGoalRef {
+  _id?: string;
+  title?: string;
+}
+
+interface WorkOSWorkloadMember {
+  userId: string;
+  name: string;
+  email: string;
+  activeTaskCount: number;
+  assignedHours: number;
+  capacityHours: number;
+  utilizationRate: number;
+  status: 'Optimal' | 'Overloaded' | 'Available';
+}
+
+interface WorkOSData {
+  health?: {
+    score: number;
+    status: 'on_track' | 'at_risk' | 'delayed' | 'critical';
+    executionScore: number;
+    velocityScore: number;
+    riskScore: number;
+    alignmentScore: number;
+  };
+  estimated_effort?: { hours?: number };
+  tasks?: WorkOSTaskItem[];
+  interactive_actions?: WorkOSActionItem[];
+  next_best_actions?: string[];
+  objective?: string;
+  goal_alignment?: {
+    score?: number;
+    related_goals?: WorkOSGoalRef[];
+  };
+  risk?: {
+    risks?: string[];
+    mitigations?: string[];
+  };
+  recommendations?: string[];
+  bottlenecks?: Array<{ taskId: string; title?: string; blockedDependents?: number }>;
+  workload?: {
+    members?: WorkOSWorkloadMember[];
+    capacity_utilization?: number;
+    overloadedCount?: number;
+  };
+  critical_path?: string[];
+  suggested_schedule?: Array<{ suggestion: string }>;
+}
 
 function downloadJson(filename: string, data: unknown) {
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -26,7 +103,7 @@ function downloadJson(filename: string, data: unknown) {
   URL.revokeObjectURL(url);
 }
 
-function downloadCsv(filename: string, tasks: any[]) {
+function downloadCsv(filename: string, tasks: WorkOSTaskItem[]) {
   if (!tasks || tasks.length === 0) return;
   const headers = ['ID', 'Title', 'Status', 'Priority Score', 'Risk Score', 'Assigned To', 'Due Date', 'Effort (h)', 'Blocked'];
   const rows = tasks.map((t) => [
@@ -51,30 +128,30 @@ function downloadCsv(filename: string, tasks: any[]) {
 }
 
 export default function WorkOS() {
-  const { user, canAccessAdminSuite, hasPermission } = useContext(UserContext);
-  const isAdmin = canAccessAdminSuite();
+  const { user, isAdmin } = useContext(UserContext);
 
   // State
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
-  const [data, setData] = useState<any>(null);
+  const [data, setData] = useState<WorkOSData | null>(null);
   const [runningDaily, setRunningDaily] = useState(false);
 
   // Scope switcher state
-  const [scopes, setScopes] = useState<{ projects: any[]; members: any[] }>({ projects: [], members: [] });
-  const [scopeType, setScopeType] = useState<'org' | 'project' | 'user'>('org');
+  const [scopes, setScopes] = useState<{ projects: WorkOSScopeRef[]; members: WorkOSScopeRef[] }>({
+    projects: [],
+    members: [],
+  });
+  const [scopeType, setScopeType] = useState<'all' | 'project' | 'user'>('all');
   const [selectedScopeId, setSelectedScopeId] = useState<string>('');
 
   // Active Tab
   const [activeTab, setActiveTab] = useState<'overview' | 'workload' | 'matrix' | 'schedule' | 'automations'>('overview');
 
   // Interactive Action Modal
-  const [selectedAction, setSelectedAction] = useState<any>(null);
+  const [selectedAction, setSelectedAction] = useState<WorkOSActionItem | null>(null);
 
-  const orgId = user?.activeOrgId || localStorage.getItem('activeOrgId') || '';
-
-  // Fetch available scopes (projects & members)
+  // Default members to their own personal operational view
   useEffect(() => {
     if (!isAdmin && user?._id) {
       setScopeType('user');
@@ -82,12 +159,19 @@ export default function WorkOS() {
     }
   }, [isAdmin, user?._id]);
 
+  // Reset restricted admin tab if user is not an admin
+  useEffect(() => {
+    if (!isAdmin && activeTab === 'automations') {
+      setActiveTab('overview');
+    }
+  }, [isAdmin, activeTab]);
+
   useEffect(() => {
     const fetchScopes = async () => {
       try {
         const res = await api.get(apiPaths.WORKOS.SCOPES);
         setScopes(res.data?.data || { projects: [], members: [] });
-      } catch (err) {
+      } catch {
         // Fallback silently if scopes endpoint not ready
       }
     };
@@ -95,32 +179,38 @@ export default function WorkOS() {
   }, [user]);
 
   // Fetch WorkOS Summary data based on selected scope
-  const fetchData = async () => {
+  const fetchData = useCallback(async (forceRefresh = false) => {
+    if (!user) return;
     try {
       setLoading(true);
       setError('');
 
-      let url = apiPaths.WORKOS.ORG_SUMMARY.replace(':id', orgId || 'me');
-      if (scopeType === 'project' && selectedScopeId) {
-        url = apiPaths.WORKOS.PROJECT_SUMMARY.replace(':id', selectedScopeId);
-      } else if (scopeType === 'user' && selectedScopeId) {
-        url = apiPaths.WORKOS.USER_SUMMARY.replace(':id', selectedScopeId);
-      } else if (!isAdmin) {
-        url = apiPaths.WORKOS.USER_SUMMARY.replace(':id', user?._id || 'me');
-      }
+      const effectiveScope = !isAdmin ? 'user' : scopeType;
+      const effectiveTargetId =
+        !isAdmin
+          ? user._id
+          : effectiveScope === 'all'
+            ? undefined
+            : selectedScopeId || undefined;
 
-      const res = await api.get(url);
+      const res = await api.get(apiPaths.WORKOS.SUMMARY, {
+        params: {
+          scope: effectiveScope,
+          ...(effectiveTargetId ? { targetId: effectiveTargetId } : {}),
+          ...(forceRefresh ? { refresh: 'true' } : {}),
+        },
+      });
       setData(res.data?.data);
-    } catch (err: any) {
-      setError(err.response?.data?.message || err.message || 'Failed to load WorkOS analytics');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to load WorkOS analytics'));
     } finally {
       setLoading(false);
     }
-  };
+  }, [scopeType, selectedScopeId, isAdmin, user]);
 
   useEffect(() => {
-    if (user) fetchData();
-  }, [orgId, scopeType, selectedScopeId, user, isAdmin]);
+    if (user) fetchData(false);
+  }, [user, fetchData]);
 
   // Daily summary trigger
   const handleRunDaily = async () => {
@@ -129,9 +219,9 @@ export default function WorkOS() {
       setSuccessMsg('');
       await api.post(apiPaths.AUTOMATION.DAILY_SUMMARY_JOB);
       setSuccessMsg('Daily WorkOS summary job completed!');
-      await fetchData();
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to run daily summary job');
+      await fetchData(true);
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to run daily summary job'));
     } finally {
       setRunningDaily(false);
     }
@@ -139,22 +229,10 @@ export default function WorkOS() {
 
   // Memoized task filters
   const topTasks = useMemo(() => {
-    const tasks = (data?.tasks || []) as any[];
+    const tasks = data?.tasks || [];
     return tasks
-      .filter((t: any) => t.status !== 'Completed')
-      .sort((a: any, b: any) => (b?.priority?.score || 0) - (a?.priority?.score || 0));
-  }, [data]);
-
-  const blockedTasks = useMemo(() => {
-    return (data?.tasks || []).filter((t: any) => t.blocked);
-  }, [data]);
-
-  const urgentTasks = useMemo(() => {
-    const tasks = (data?.tasks || []) as any[];
-    const now = Date.now();
-    return tasks.filter(
-      (t: any) => t.status !== 'Completed' && (new Date(t.dueDate).getTime() < now || t.risk?.score > 60)
-    );
+      .filter((t) => t.status !== 'Completed')
+      .sort((a, b) => (b?.priority?.score || 0) - (a?.priority?.score || 0));
   }, [data]);
 
   if (!user) {
@@ -164,48 +242,108 @@ export default function WorkOS() {
   return (
     <PageShell
       title="WorkOS Control Center"
-      subtitle="Executive intelligence dashboard for priorities, risk mitigation, workload safety, and critical path analysis"
       actions={
-        <div className="flex flex-col gap-1 p-1 min-w-[180px]">
-          <button
-            type="button"
-            onClick={fetchData}
-            className="w-full text-left px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 rounded-lg transition-colors"
-          >
-            <RefreshCw className={`w-4 h-4 text-slate-500 ${loading ? 'animate-spin' : ''}`} />
-            Refresh Data
+        <>
+          <button type="button" onClick={() => fetchData(true)} className="btn-secondary text-xs">
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
           </button>
           {isAdmin && (
             <button
               type="button"
               onClick={handleRunDaily}
-              disabled={runningDaily || !hasPermission('automation:manage')}
-              className="w-full text-left px-3.5 py-2 text-xs font-semibold text-primary hover:bg-primary/10 flex items-center gap-2 rounded-lg transition-colors disabled:opacity-50"
+              disabled={runningDaily}
+              className="btn-primary text-xs disabled:opacity-50"
             >
-              <Play className="w-4 h-4 text-primary" />
+              <Play className="w-3.5 h-3.5" />
               {runningDaily ? 'Running Sync…' : 'Run Daily Sync'}
             </button>
           )}
           <button
             type="button"
             onClick={() => downloadJson('workos-executive-summary.json', data)}
-            className="w-full text-left px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 rounded-lg transition-colors"
+            className="btn-secondary text-xs"
           >
-            <FileText className="w-4 h-4 text-slate-500" />
+            <FileText className="w-3.5 h-3.5" />
             Export JSON
           </button>
           <button
             type="button"
             onClick={() => downloadCsv('workos-tasks-matrix.csv', data?.tasks || [])}
-            className="w-full text-left px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 rounded-lg transition-colors"
+            className="btn-secondary text-xs"
           >
-            <Download className="w-4 h-4 text-slate-500" />
+            <Download className="w-3.5 h-3.5" />
             Export CSV
           </button>
-        </div>
+        </>
       }
     >
       <div className="space-y-5">
+        {/* Scope Switcher Bar */}
+        {isAdmin && (
+          <div className="card bg-white border border-gray-200 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
+              <Filter className="w-4 h-4 text-primary shrink-0" />
+              <span>Analytics Scope</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              <div className="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs font-semibold">
+                {(['all', 'project', 'user'] as const).map((type) => (
+                  <button
+                    key={type}
+                    type="button"
+                    onClick={() => {
+                      setScopeType(type);
+                      if (type === 'all') setSelectedScopeId('');
+                      if (type === 'project' && scopes.projects.length > 0) {
+                        setSelectedScopeId(scopes.projects[0]._id);
+                      }
+                      if (type === 'user' && scopes.members.length > 0) {
+                        setSelectedScopeId(scopes.members[0]._id);
+                      }
+                    }}
+                    className={`px-3 py-1 rounded-lg transition-colors ${
+                      scopeType === type
+                        ? 'bg-white text-primary shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {type === 'all' ? 'All Projects' : type === 'project' ? 'Project' : 'Member'}
+                  </button>
+                ))}
+              </div>
+
+              {scopeType === 'project' && scopes.projects.length > 0 && (
+                <select
+                  value={selectedScopeId}
+                  onChange={(e) => setSelectedScopeId(e.target.value)}
+                  className="input-field text-xs py-1.5 w-full sm:w-auto sm:min-w-[190px]"
+                >
+                  {scopes.projects.map((p) => (
+                    <option key={p._id} value={p._id}>
+                      {p.name} ({p.status})
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {scopeType === 'user' && scopes.members.length > 0 && (
+                <select
+                  value={selectedScopeId}
+                  onChange={(e) => setSelectedScopeId(e.target.value)}
+                  className="input-field text-xs py-1.5 w-full sm:w-auto sm:min-w-[190px]"
+                >
+                  {scopes.members.map((m) => (
+                    <option key={m._id} value={m._id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Toast / Feedback Messages */}
         {error && (
           <div className="alert-error flex items-center justify-between">
@@ -227,64 +365,25 @@ export default function WorkOS() {
         {loading ? (
           <div className="card p-16 flex flex-col items-center justify-center text-center">
             <div className="animate-spin rounded-full h-12 w-12 border-4 border-slate-200 border-t-primary mb-4" />
-            <h3 className="text-base font-bold text-slate-800">Computing WorkOS Executive Analytics</h3>
-            <p className="text-xs text-slate-500 mt-1">Analyzing dependencies, capacity risks, and goal alignments...</p>
+            <h3 className="text-base font-bold text-slate-800">Loading WorkOS Analytics</h3>
           </div>
         ) : (
           <>
             {/* Health Score Gauge Hero Banner */}
             <WorkOSHealthGauge health={data?.health} />
 
-            {/* Metric KPI Highlights */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              <StatCard
-                title="Active Tasks"
-                value={data?.tasks?.length ?? 0}
-                icon={Layers}
-                colorTheme="slate"
-                subtext={`Estimated ${data?.estimated_effort?.hours ?? 0}h total effort`}
-              />
-
-              <StatCard
-                title="Urgent & Risks"
-                value={urgentTasks.length}
-                icon={AlertTriangle}
-                colorTheme={urgentTasks.length > 0 ? "rose" : "slate"}
-                subtext={`${blockedTasks.length} blocked by prerequisites`}
-              />
-
-              <StatCard
-                title="Capacity Load"
-                value={`${data?.workload?.capacity_utilization ?? 0}%`}
-                icon={Users}
-                colorTheme="blue"
-                progressBarValue={data?.workload?.capacity_utilization ?? 0}
-                subtext={`${data?.workload?.overloadedCount ?? 0} member(s) over capacity`}
-              />
-
-              <StatCard
-                title="Goal Alignment"
-                value={`${data?.goal_alignment?.score ?? 0}%`}
-                icon={Target}
-                colorTheme="purple"
-                subtext={`${(data?.goal_alignment?.related_goals || []).length} linked strategic OKRs`}
-              />
-            </div>
-
             {/* Navigation Tabs (Horizontally Scrollable on Mobile) */}
-            <div className="w-full max-w-full overflow-x-auto no-scrollbar py-1">
-              <NavTabs<'overview' | 'workload' | 'matrix' | 'schedule' | 'automations'>
-                tabs={[
-                  { id: 'overview', label: 'Executive Overview', icon: Sparkles },
-                  { id: 'workload', label: 'Team Workload & Capacity', icon: Users },
-                  { id: 'matrix', label: 'Priorities & Risk Matrix', icon: Zap },
-                  { id: 'schedule', label: 'Schedule & Critical Path', icon: Calendar },
-                  { id: 'automations', label: 'Automations & Rules', icon: RefreshCw },
-                ]}
-                activeTab={activeTab}
-                onChange={setActiveTab}
-              />
-            </div>
+            <NavTabs<'overview' | 'workload' | 'matrix' | 'schedule' | 'automations'>
+              tabs={[
+                { id: 'overview', label: 'Executive Overview', icon: Sparkles },
+                { id: 'workload', label: 'Team Workload & Capacity', icon: Users },
+                { id: 'matrix', label: 'Priorities & Risk Matrix', icon: Zap },
+                { id: 'schedule', label: 'Schedule & Critical Path', icon: Calendar },
+                ...(isAdmin ? [{ id: 'automations' as const, label: 'Automations & Rules', icon: RefreshCw }] : []),
+              ]}
+              activeTab={activeTab}
+              onChange={setActiveTab}
+            />
 
             {/* TAB CONTENT 1: OVERVIEW */}
             {activeTab === 'overview' && (
@@ -300,9 +399,6 @@ export default function WorkOS() {
                         </div>
                         <div>
                           <h3 className="text-sm font-bold text-slate-800">WorkOS Next Best Actions</h3>
-                          <p className="text-xs text-slate-500">
-                            High-leverage recommendations calculated by the intelligence engine
-                          </p>
                         </div>
                       </div>
                     </div>
@@ -310,7 +406,7 @@ export default function WorkOS() {
                     {/* Interactive Action Cards */}
                     {(data?.interactive_actions || []).length > 0 ? (
                       <div className="space-y-3">
-                        {data.interactive_actions.map((act: any) => (
+                        {(data?.interactive_actions || []).map((act) => (
                           <div
                             key={act.id}
                             className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 hover:border-primary/40 transition-all flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
@@ -370,7 +466,7 @@ export default function WorkOS() {
                         <span className="text-[10px] uppercase font-bold text-slate-400">Linked Strategic OKRs</span>
                         <div className="text-xs font-semibold text-slate-700 mt-1 space-y-1">
                           {(data?.goal_alignment?.related_goals || []).length > 0 ? (
-                            (data.goal_alignment.related_goals || []).slice(0, 3).map((g: any, i: number) => (
+                            (data?.goal_alignment?.related_goals || []).slice(0, 3).map((g, i) => (
                               <div key={i} className="flex items-center gap-1.5 text-slate-700">
                                 <Check className="w-3.5 h-3.5 text-emerald-500" />
                                 <span className="truncate">{g.title || `OKR Goal #${i + 1}`}</span>
@@ -405,7 +501,7 @@ export default function WorkOS() {
                           </div>
                         ) : (
                           <ul className="space-y-2">
-                            {data.risk.risks.map((r: string, idx: number) => (
+                            {(data?.risk?.risks || []).map((r: string, idx: number) => (
                               <li key={idx} className="text-xs text-rose-700 bg-rose-50 p-2.5 rounded-lg border border-rose-100 flex items-start gap-2">
                                 <span className="text-rose-500 font-bold">•</span>
                                 <span className="font-medium">{r}</span>
@@ -472,10 +568,9 @@ export default function WorkOS() {
             {activeTab === 'matrix' && (
               <div className="space-y-4">
                 <div className="card bg-white border border-gray-200 p-0 overflow-hidden">
-                  <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
+                  <div className="px-4 sm:px-5 py-4 border-b border-gray-100 flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h3 className="text-sm font-bold text-slate-800">Priority Ranked Task Matrix</h3>
-                      <p className="text-xs text-slate-500">Sorted dynamically by urgency, impact, and critical path risk</p>
                     </div>
                     <span className="text-xs font-semibold text-slate-500">{topTasks.length} Active Tasks</span>
                   </div>
@@ -483,8 +578,8 @@ export default function WorkOS() {
                   {topTasks.length === 0 ? (
                     <div className="p-12 text-center text-slate-400 text-sm">No active tasks in scope.</div>
                   ) : (
-                    <div className="divide-y divide-gray-100 overflow-x-auto">
-                      <table className="w-full text-left border-collapse">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse min-w-[680px]">
                         <thead>
                           <tr className="bg-slate-50 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                             <th className="py-3 px-4">Rank & Task</th>
@@ -497,7 +592,7 @@ export default function WorkOS() {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-gray-100 text-xs">
-                          {topTasks.map((t: any, idx: number) => (
+                          {topTasks.map((t, idx) => (
                             <tr key={t._id} className="hover:bg-slate-50/80 transition-colors">
                               <td className="py-3 px-4">
                                 <div className="flex items-center gap-3">
@@ -533,7 +628,7 @@ export default function WorkOS() {
                               </td>
 
                               <td className="py-3 px-4">
-                                <span className={`font-bold ${t.risk?.score > 60 ? 'text-rose-600' : 'text-slate-600'}`}>
+                                <span className={`font-bold ${(t.risk?.score ?? 0) > 60 ? 'text-rose-600' : 'text-slate-600'}`}>
                                   {t.risk?.score ?? 0} / 100
                                 </span>
                               </td>
@@ -566,13 +661,10 @@ export default function WorkOS() {
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                 {/* Critical Path Flow */}
                 <div className="card bg-white border border-gray-200 p-5">
-                  <h3 className="text-sm font-bold text-slate-800 mb-2 flex items-center gap-2">
+                  <h3 className="text-sm font-bold text-slate-800 mb-4 flex items-center gap-2">
                     <TrendingUp className="w-4 h-4 text-amber-500" />
                     Critical Path Sequence
                   </h3>
-                  <p className="text-xs text-slate-500 mb-4">
-                    Sequential dependency chain determining total project completion time
-                  </p>
 
                   {(data?.critical_path || []).length === 0 ? (
                     <div className="p-8 text-center text-slate-400 text-xs bg-slate-50 rounded-xl">
@@ -580,18 +672,18 @@ export default function WorkOS() {
                     </div>
                   ) : (
                     <div className="space-y-3">
-                      {data.critical_path.map((taskId: string, idx: number) => {
-                        const task = (data?.tasks || []).find((t: any) => t._id === taskId);
+                      {(data?.critical_path || []).map((taskId, idx) => {
+                        const task = (data?.tasks || []).find((t) => t._id === taskId);
                         return (
                           <div key={taskId} className="flex items-center gap-3">
                             <div className="w-7 h-7 rounded-full bg-primary text-white font-extrabold text-xs flex items-center justify-center shrink-0 shadow-sm">
                               {idx + 1}
                             </div>
-                            <div className="flex-1 bg-slate-50 p-3 rounded-xl border border-slate-200 flex items-center justify-between">
-                              <Link to={`/tasks/${taskId}`} className="text-xs font-bold text-slate-800 hover:text-primary">
+                            <div className="flex-1 bg-slate-50 p-3 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-2 min-w-0">
+                              <Link to={`/tasks/${taskId}`} className="text-xs font-bold text-slate-800 hover:text-primary truncate">
                                 {task?.title || `Task #${taskId}`}
                               </Link>
-                              <span className="text-[10px] font-semibold text-slate-500">
+                              <span className="text-[10px] font-semibold text-slate-500 shrink-0">
                                 {task?.effortHours ?? 1}h effort
                               </span>
                             </div>
@@ -600,17 +692,46 @@ export default function WorkOS() {
                       })}
                     </div>
                   )}
+
+                  {/* Dependency Bottlenecks */}
+                  <div className="mt-5 pt-4 border-t border-slate-100">
+                    <h4 className="text-xs font-bold text-slate-700 mb-2.5 flex items-center gap-1.5 uppercase tracking-wider">
+                      <AlertTriangle className="w-3.5 h-3.5 text-rose-500" />
+                      Dependency Bottlenecks ({data?.bottlenecks?.length ?? 0})
+                    </h4>
+                    {(data?.bottlenecks || []).length === 0 ? (
+                      <div className="p-3 text-center text-emerald-600 text-xs bg-emerald-50 rounded-xl border border-emerald-200/70">
+                        No dependency bottlenecks slowing down downstream work.
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {(data?.bottlenecks || []).map((b) => (
+                          <div
+                            key={b.taskId}
+                            className="bg-rose-50/70 border border-rose-200/80 p-2.5 rounded-xl flex items-center justify-between gap-2"
+                          >
+                            <Link
+                              to={`/tasks/${b.taskId}`}
+                              className="text-xs font-bold text-slate-800 hover:text-primary truncate"
+                            >
+                              {b.title || `Task #${b.taskId}`}
+                            </Link>
+                            <span className="text-[10px] font-bold text-rose-700 bg-white px-2 py-0.5 rounded-full border border-rose-200 shrink-0">
+                              Blocks {b.blockedDependents ?? 0} task{(b.blockedDependents ?? 0) === 1 ? '' : 's'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {/* Suggested Deep Work Schedule */}
                 <div className="card bg-white border border-gray-200 p-5">
-                  <h3 className="text-sm font-bold text-slate-800 mb-2 flex items-center gap-2">
+                  <h3 className="text-sm font-bold text-slate-800 mb-4 flex items-center gap-2">
                     <Calendar className="w-4 h-4 text-primary" />
                     Suggested Deep-Work Calendar Blocks
                   </h3>
-                  <p className="text-xs text-slate-500 mb-4">
-                    Optimized execution blocks for highest impact work items
-                  </p>
 
                   {(data?.suggested_schedule || []).length === 0 ? (
                     <div className="p-8 text-center text-slate-400 text-xs bg-slate-50 rounded-xl">
@@ -618,7 +739,7 @@ export default function WorkOS() {
                     </div>
                   ) : (
                     <div className="space-y-3">
-                      {data.suggested_schedule.map((s: any, idx: number) => (
+                      {(data?.suggested_schedule || []).map((s, idx) => (
                         <div key={idx} className="p-3.5 bg-slate-50 rounded-xl border border-slate-200/80 flex items-start gap-3">
                           <div className="p-2 rounded-lg bg-primary/10 text-primary font-bold text-xs shrink-0">
                             #{idx + 1}
@@ -635,32 +756,11 @@ export default function WorkOS() {
             )}
 
             {/* TAB CONTENT 5: AUTOMATIONS & RULES */}
-            {activeTab === 'automations' && (
-              <div className="card bg-white border border-gray-200 p-5">
-                <div className="flex items-center justify-between mb-4">
-                  <div>
-                    <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-                      <RefreshCw className="w-4 h-4 text-cyan-600" />
-                      Active WorkOS Rules & Automations
-                    </h3>
-                    <p className="text-xs text-slate-500">Automated triggers executing to maintain organization efficiency</p>
-                  </div>
-                </div>
-
-                <div className="divide-y divide-gray-100">
-                  {(data?.automations || []).map((auto: string, idx: number) => (
-                    <div key={idx} className="py-3 flex items-center justify-between">
-                      <div className="flex items-center gap-3 text-xs text-slate-700">
-                        <CheckCircle2 className="w-4 h-4 text-cyan-500 shrink-0" />
-                        <span className="font-medium">{auto}</span>
-                      </div>
-                      <span className="text-[10px] font-bold px-2 py-0.5 bg-emerald-100 text-emerald-700 rounded-full">
-                        ACTIVE
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
+            {isAdmin && activeTab === 'automations' && (
+              <AutomationRulesPanel
+                canManage={isAdmin}
+                onStatusMessage={(msg) => setSuccessMsg(msg)}
+              />
             )}
           </>
         )}
@@ -673,7 +773,7 @@ export default function WorkOS() {
           onClose={() => setSelectedAction(null)}
           onSuccess={(msg) => {
             setSuccessMsg(msg);
-            fetchData();
+            fetchData(true);
           }}
         />
       )}

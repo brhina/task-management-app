@@ -1,11 +1,12 @@
-import { useEffect, useState, type FormEvent, useCallback, useMemo } from 'react';
+import { useEffect, useState, type FormEvent, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import PageShell from '../../components/common/PageShell';
 import NavTabs from '../../components/common/NavTabs';
 import ConfirmModal from '../../components/common/ConfirmModal';
-import api from '../../utils/axios';
+import api, { getApiErrorMessage } from '../../utils/axios';
 import { apiPaths } from '../../utils/apiPaths';
-import { useSocket, playNotificationChime, type AppNotification } from '../../context/SocketContext';
+import { useSocket, type AppNotification } from '../../context/SocketContext';
+import { playNotificationChime } from '../../utils/audio';
 import {
   Bell,
   CheckCheck,
@@ -110,7 +111,6 @@ function getNotificationBadge(type: string) {
 
 export default function NotificationSettings() {
   const {
-    connected,
     notifications: socketNotifications,
     unreadCount,
     markRead,
@@ -195,12 +195,20 @@ export default function NotificationSettings() {
     setPrefsMessage(null);
     try {
       await api.put(apiPaths.NOTIFICATIONS.PREFERENCES, prefs);
+      window.dispatchEvent(
+        new CustomEvent('notification-prefs-updated', {
+          detail: {
+            soundEnabled: prefs.soundEnabled,
+            doNotDisturb: prefs.doNotDisturb,
+          },
+        }),
+      );
       setPrefsMessage({ type: 'success', text: 'Notification preferences saved successfully!' });
       setTimeout(() => setPrefsMessage(null), 4000);
-    } catch (err: any) {
+    } catch (err: unknown) {
       setPrefsMessage({
         type: 'error',
-        text: err.response?.data?.message || 'Failed to save notification preferences',
+        text: getApiErrorMessage(err, 'Failed to save notification preferences'),
       });
     } finally {
       setSavingPrefs(false);
@@ -270,68 +278,63 @@ export default function NotificationSettings() {
   return (
     <PageShell
       title="Notifications Hub"
-      subtitle="View all activity, manage alerts, and customize notification preferences"
+      actions={
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              refreshNotifications();
+              fetchList();
+            }}
+            className="btn-secondary text-xs"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${loading ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSettingsModalOpen(true)}
+            className="btn-primary text-xs"
+            title="Configure Event Notifications & Delivery Preferences"
+          >
+            <Settings className="w-3.5 h-3.5 shrink-0" />
+            <span>Configure</span>
+          </button>
+        </>
+      }
     >
-      <div className="space-y-6">
+      <div className="space-y-5">
         {/* NOTIFICATIONS INBOX */}
-        <div className="space-y-4">
-          {/* Row 1: Category Filter Tabs & Top Quick Actions (Side-by-side on Mobile) */}
-          <div className="flex flex-row items-center justify-between gap-2">
-            {/* Filter Pills (Inbox Tabs) */}
-            <div className="min-w-0 flex-1 overflow-x-auto scrollbar-none pb-0.5">
-              <NavTabs
-                size="sm"
-                tabs={categories.map((cat) => ({
-                  id: cat.id,
-                  label: cat.label,
-                  icon: cat.icon,
-                }))}
-                activeTab={filterType}
-                onChange={(id) => {
-                  setFilterType(id);
-                  setPage(1);
-                }}
-              />
-            </div>
+        <div className="space-y-3.5">
+          {/* Row 1: Category Filter Tabs */}
+          <NavTabs
+            size="sm"
+            tabs={categories.map((cat) => ({
+              id: cat.id,
+              label: cat.label,
+              icon: cat.icon,
+            }))}
+            activeTab={filterType}
+            onChange={(id) => {
+              setFilterType(id);
+              setPage(1);
+            }}
+          />
 
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  refreshNotifications();
-                  fetchList();
-                }}
-                className="inline-flex items-center gap-1 px-2 sm:px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors whitespace-nowrap"
-                title="Refresh list"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${loading ? 'animate-spin' : ''}`} />
-              </button>
-              <button
-                type="button"
-                onClick={() => setSettingsModalOpen(true)}
-                className="inline-flex items-center gap-1 px-2 sm:px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/60 rounded-xl transition-all shadow-2xs group whitespace-nowrap"
-                title="Configure Event Notifications & Delivery Preferences"
-              >
-                <Settings className="w-3.5 h-3.5 text-indigo-600 group-hover:rotate-45 transition-transform duration-300 shrink-0" />
-                <span>Configure</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Row 2: Search Input & Action Buttons (Mark all read & Clear read) - Side-by-side on Mobile */}
-          <div className="flex flex-row items-center justify-between gap-2 pt-1">
+          {/* Row 2: Search Input & Action Buttons */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             {/* Search Bar */}
-            <div className="relative min-w-0 flex-1 max-w-md">
+            <div className="relative min-w-0 flex-1 sm:max-w-md">
               <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
               <input
                 type="text"
-                placeholder="Search..."
+                placeholder="Search notifications..."
                 value={searchQuery}
                 onChange={(e) => {
                   setSearchQuery(e.target.value);
                   setPage(1);
                 }}
-                className="w-full pl-9 pr-8 py-1.5 bg-slate-50 border border-slate-200/80 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500/40 transition-all shadow-2xs"
+                className="w-full pl-9 pr-8 py-1.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all shadow-sm"
               />
               {searchQuery && (
                 <button
@@ -348,13 +351,13 @@ export default function NotificationSettings() {
               )}
             </div>
 
-            {/* Second Row Action Buttons: Mark all read & Clear read (Side-by-side on mobile) */}
-            <div className="flex items-center gap-1.5 shrink-0">
+            {/* Action Buttons: Mark all read & Clear read */}
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               {unreadCount > 0 && (
                 <button
                   type="button"
                   onClick={handleMarkAllRead}
-                  className="inline-flex items-center gap-1 px-2 sm:px-3 py-1.5 text-xs font-semibold text-cyan-700 bg-cyan-50 hover:bg-cyan-100 border border-cyan-200/60 rounded-xl transition-colors whitespace-nowrap"
+                  className="btn-secondary text-xs text-primary border-primary/25 bg-primary-light/60 hover:bg-primary-light"
                 >
                   <CheckCheck className="w-3.5 h-3.5 shrink-0" />
                   <span>Mark all read</span>
@@ -363,7 +366,7 @@ export default function NotificationSettings() {
               <button
                 type="button"
                 onClick={handleClearRead}
-                className="inline-flex items-center gap-1 px-2 sm:px-3 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200/60 rounded-xl transition-colors whitespace-nowrap"
+                className="btn-secondary text-xs text-rose-700 bg-rose-50 hover:bg-rose-100 border-rose-200"
               >
                 <Trash2 className="w-3.5 h-3.5 shrink-0" />
                 <span>Clear read</span>
@@ -372,10 +375,10 @@ export default function NotificationSettings() {
           </div>
 
           {/* List View */}
-            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
               {loading && localNotifications.length === 0 ? (
-                <div className="p-12 text-center text-slate-400 text-sm flex items-center justify-center gap-2">
-                  <RefreshCw className="w-4 h-4 animate-spin text-cyan-500" />
+                <div className="p-12 text-center text-slate-500 text-sm flex items-center justify-center gap-2">
+                  <RefreshCw className="w-4 h-4 animate-spin text-primary" />
                   Loading notifications...
                 </div>
               ) : localNotifications.length === 0 ? (
@@ -397,19 +400,19 @@ export default function NotificationSettings() {
                     return (
                       <li
                         key={n._id}
-                        className={`group relative p-4 transition-all hover:bg-slate-50/80 flex items-start justify-between gap-4 ${
-                          !n.read ? 'bg-cyan-50/30' : ''
+                        className={`group relative p-3.5 sm:p-4 transition-all hover:bg-slate-50/80 flex items-start justify-between gap-3 sm:gap-4 ${
+                          !n.read ? 'bg-primary-light/30' : ''
                         }`}
                       >
                         {/* Unread Accent Bar */}
                         {!n.read && (
-                          <div className="absolute left-0 top-0 bottom-0 w-1 bg-cyan-500 rounded-r" />
+                          <div className="absolute left-0 top-0 bottom-0 w-1 bg-primary rounded-r" />
                         )}
 
-                        <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                        <div className="flex items-start gap-3 min-w-0 flex-1">
                           {/* Type Badge Icon */}
                           <div
-                            className={`p-2.5 rounded-xl border shrink-0 ${badge.bg}`}
+                            className={`p-2 sm:p-2.5 rounded-xl border shrink-0 ${badge.bg}`}
                             title={badge.label}
                           >
                             {badge.icon}
@@ -429,7 +432,7 @@ export default function NotificationSettings() {
                               {n.message}
                             </p>
 
-                            <div className="flex items-center gap-3 mt-2 text-[11px] text-slate-400">
+                            <div className="flex flex-wrap items-center gap-2 sm:gap-3 mt-2 text-[11px] text-slate-500">
                               <span>{formatRelativeTime(n.createdAt)}</span>
                               <span>•</span>
                               <span>{new Date(n.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
@@ -442,7 +445,7 @@ export default function NotificationSettings() {
                                     onClick={() => {
                                       if (!n.read) markRead(n._id);
                                     }}
-                                    className="inline-flex items-center gap-1 font-semibold text-cyan-600 hover:text-cyan-700 hover:underline"
+                                    className="inline-flex items-center gap-1 font-semibold text-primary hover:text-primary-hover hover:underline"
                                   >
                                     View item
                                     <ExternalLink className="w-3 h-3" />
@@ -454,18 +457,18 @@ export default function NotificationSettings() {
                         </div>
 
                         {/* Action Buttons */}
-                        <div className="flex items-center gap-1 opacity-80 group-hover:opacity-100 shrink-0">
+                        <div className="flex items-center gap-1 opacity-100 sm:opacity-80 sm:group-hover:opacity-100 shrink-0">
                           <button
                             type="button"
                             onClick={() => handleMarkReadToggle(n._id, n.read)}
                             className={`p-1.5 rounded-lg transition-colors ${
                               n.read
                                 ? 'text-slate-400 hover:text-slate-600 hover:bg-slate-200/60'
-                                : 'text-cyan-600 hover:bg-cyan-100'
+                                : 'text-primary hover:bg-primary-light'
                             }`}
                             title={n.read ? 'Mark as unread' : 'Mark as read'}
                           >
-                            {n.read ? <Circle className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4 fill-cyan-500 text-white" />}
+                            {n.read ? <Circle className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4 fill-primary text-white" />}
                           </button>
 
                           <button
@@ -485,7 +488,7 @@ export default function NotificationSettings() {
 
               {/* Pagination Bar */}
               {totalPages > 1 && (
-                <div className="flex items-center justify-between px-4 py-3 bg-slate-50/60 border-t border-slate-100 text-xs text-slate-600">
+                <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5 px-4 py-3 bg-slate-50/60 border-t border-slate-100 text-xs text-slate-600">
                   <span>
                     Showing Page <strong className="font-semibold text-slate-800">{page}</strong> of{' '}
                     <strong className="font-semibold text-slate-800">{totalPages}</strong> ({totalCount} total)
@@ -518,22 +521,21 @@ export default function NotificationSettings() {
       {/* EVENT NOTIFICATIONS CONFIGURATION MODAL */}
       {settingsModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-200"
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-900/50 backdrop-blur-sm overflow-y-auto"
           onClick={() => setSettingsModalOpen(false)}
         >
           <div
-            className="relative w-full max-w-3xl bg-white rounded-3xl shadow-2xl border border-slate-200/80 overflow-hidden my-8"
+            className="relative w-full max-w-3xl bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-slate-200/80 overflow-hidden max-h-[90vh] flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Header */}
-            <div className="flex items-center justify-between px-6 py-4 bg-slate-50/80 border-b border-slate-100">
-              <div className="flex items-center gap-3">
-                <div className="p-2.5 rounded-2xl bg-indigo-50 text-indigo-600 border border-indigo-100/80">
+            <div className="flex items-center justify-between px-4 sm:px-6 py-4 bg-slate-50/80 border-b border-slate-100 shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="p-2.5 rounded-2xl bg-primary-light text-primary border border-primary/20 shrink-0">
                   <Settings className="w-5 h-5" />
                 </div>
                 <div>
                   <h2 className="text-base font-bold text-slate-800">Event Notifications & Delivery Preferences</h2>
-                  <p className="text-xs text-slate-500">Configure alert channels, email digests, and quiet hours</p>
                 </div>
               </div>
               <button
@@ -574,12 +576,7 @@ export default function NotificationSettings() {
 
                   {/* Event Delivery Channels Grid */}
                   <div className="bg-slate-50/60 rounded-2xl border border-slate-200/80 p-5 space-y-4">
-                    <div>
-                      <h3 className="text-sm font-bold text-slate-800">Event Notifications Channels</h3>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        Configure how you would like to be alerted for each specific event type.
-                      </p>
-                    </div>
+                    <h3 className="text-sm font-bold text-slate-800">Event Notifications Channels</h3>
 
                     <div className="space-y-3">
                       {[
@@ -591,11 +588,10 @@ export default function NotificationSettings() {
                       ].map((item) => (
                         <div
                           key={item.key}
-                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-white border border-slate-200/80 shadow-2xs"
+                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-white border border-slate-200/80 shadow-sm"
                         >
                           <div>
                             <h4 className="text-xs font-bold text-slate-800">{item.label}</h4>
-                            <p className="text-[11px] text-slate-500 mt-0.5">{item.desc}</p>
                           </div>
 
                           {/* Channel selector pills */}
@@ -614,7 +610,7 @@ export default function NotificationSettings() {
                                   }
                                   className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold border transition-all text-center ${
                                     isSelected
-                                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                                      ? 'bg-primary text-white border-primary shadow-sm'
                                       : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-slate-300'
                                   }`}
                                   title={ch.desc}
@@ -632,15 +628,12 @@ export default function NotificationSettings() {
                   {/* Email Digest & Audio Settings Grid */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                     {/* Email Digest Settings */}
-                    <div className="bg-slate-50/60 rounded-2xl border border-slate-200/80 p-5 space-y-3">
+                    <div className="bg-slate-50/60 rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3">
                       <div className="flex items-center gap-2">
-                        <div className="p-1.5 rounded-lg bg-blue-50 text-blue-600">
+                        <div className="p-1.5 rounded-lg bg-primary-light text-primary">
                           <Mail className="w-4 h-4" />
                         </div>
-                        <div>
-                          <h3 className="text-xs font-bold text-slate-800">Email Digest</h3>
-                          <p className="text-[11px] text-slate-500">Summary frequency</p>
-                        </div>
+                        <h3 className="text-xs font-bold text-slate-800">Email Digest</h3>
                       </div>
 
                       <div className="space-y-2 pt-1">
@@ -653,7 +646,7 @@ export default function NotificationSettings() {
                             key={d.id}
                             className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-all ${
                               prefs.digestFrequency === d.id
-                                ? 'bg-blue-50/60 border-blue-300 text-blue-950'
+                                ? 'bg-primary-light/60 border-primary/35 text-slate-900'
                                 : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
                             }`}
                           >
@@ -668,7 +661,7 @@ export default function NotificationSettings() {
                                   digestFrequency: e.target.value as Digest,
                                 })
                               }
-                              className="mt-0.5 text-indigo-600 focus:ring-indigo-500"
+                              className="mt-0.5 text-primary focus:ring-primary/30"
                             />
                             <div>
                               <div className="text-xs font-bold">{d.label}</div>
@@ -680,20 +673,17 @@ export default function NotificationSettings() {
                     </div>
 
                     {/* Sound & Do Not Disturb */}
-                    <div className="bg-slate-50/60 rounded-2xl border border-slate-200/80 p-5 space-y-3">
+                    <div className="bg-slate-50/60 rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3">
                       <div className="flex items-center gap-2">
                         <div className="p-1.5 rounded-lg bg-purple-50 text-purple-600">
                           <Volume2 className="w-4 h-4" />
                         </div>
-                        <div>
-                          <h3 className="text-xs font-bold text-slate-800">Sound & Quiet Hours</h3>
-                          <p className="text-[11px] text-slate-500">Manage audio & DND</p>
-                        </div>
+                        <h3 className="text-xs font-bold text-slate-800">Sound & Quiet Hours</h3>
                       </div>
 
                       <div className="space-y-3 pt-1">
                         {/* Audio Chime */}
-                        <div className="flex items-center justify-between p-2.5 rounded-xl bg-white border border-slate-200">
+                        <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white border border-slate-200">
                           <div className="flex items-center gap-2">
                             {prefs.soundEnabled ? (
                               <Volume2 className="w-4 h-4 text-emerald-600" />
@@ -722,15 +712,15 @@ export default function NotificationSettings() {
                                   soundEnabled: e.target.checked,
                                 })
                               }
-                              className="w-4 h-4 text-indigo-600 rounded focus:ring-indigo-500 cursor-pointer"
+                              className="w-4 h-4 text-primary rounded focus:ring-primary/30 cursor-pointer"
                             />
                           </div>
                         </div>
 
                         {/* Do Not Disturb */}
-                        <div className="flex items-center justify-between p-2.5 rounded-xl bg-white border border-slate-200">
+                        <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white border border-slate-200">
                           <div className="flex items-center gap-2">
-                            <Moon className={`w-4 h-4 ${prefs.doNotDisturb ? 'text-indigo-600' : 'text-slate-400'}`} />
+                            <Moon className={`w-4 h-4 ${prefs.doNotDisturb ? 'text-primary' : 'text-slate-400'}`} />
                             <div>
                               <div className="text-xs font-bold text-slate-800">Do Not Disturb</div>
                               <div className="text-[10px] text-slate-500">Silence popups</div>
@@ -745,7 +735,7 @@ export default function NotificationSettings() {
                                 doNotDisturb: e.target.checked,
                               })
                             }
-                            className="w-4 h-4 text-indigo-600 rounded focus:ring-indigo-500 cursor-pointer"
+                            className="w-4 h-4 text-primary rounded focus:ring-primary/30 cursor-pointer"
                           />
                         </div>
                       </div>
@@ -753,18 +743,18 @@ export default function NotificationSettings() {
                   </div>
 
                   {/* Submit Button */}
-                  <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200/80">
+                  <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2 pt-3 border-t border-slate-200/80">
                     <button
                       type="button"
                       onClick={() => setSettingsModalOpen(false)}
-                      className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors"
+                      className="btn-secondary text-xs justify-center"
                     >
                       Cancel
                     </button>
                     <button
                       type="submit"
                       disabled={savingPrefs}
-                      className="inline-flex items-center gap-2 px-5 py-2 text-xs font-bold text-white bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 rounded-xl shadow-md transition-all disabled:opacity-50"
+                      className="btn-primary text-xs justify-center disabled:opacity-50"
                     >
                       {savingPrefs ? 'Saving…' : 'Save Preferences'}
                     </button>
