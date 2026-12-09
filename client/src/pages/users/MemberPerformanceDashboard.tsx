@@ -16,11 +16,11 @@ import {
   Shield,
 } from 'lucide-react';
 import { apiPaths } from '../../utils/apiPaths';
-import api from '../../utils/axios';
+import api, { getApiErrorMessage } from '../../utils/axios';
+import type { User } from '../../types';
 import PageShell from '../../components/common/PageShell';
-import KpiStatCard from '../../components/analytics/KpiStatCard';
-import StatusDistributionChart from '../../components/analytics/StatusDistributionChart';
-import PriorityBreakdownChart from '../../components/analytics/PriorityBreakdownChart';
+import StatusChart from '../../components/insights/StatusChart';
+import PriorityChart from '../../components/insights/PriorityChart';
 import RecentTaskActivityTree from '../../components/users/RecentTaskActivityTree';
 import { UserContext } from '../../context/UserContext';
 
@@ -78,15 +78,15 @@ interface MemberPerformanceData {
 export default function MemberPerformanceDashboard() {
   const { id } = useParams<{ id?: string }>();
   const navigate = useNavigate();
-  const { user: currentUser, canAccessAdminSuite } = useContext(UserContext);
+  const { user: currentUser, isAdmin } = useContext(UserContext);
 
   useEffect(() => {
-    if (!canAccessAdminSuite() && id && currentUser?._id && id !== currentUser._id) {
+    if (!isAdmin && id && currentUser?._id && id !== currentUser._id) {
       navigate('/users/performance', { replace: true });
     }
-  }, [id, currentUser, canAccessAdminSuite, navigate]);
+  }, [id, currentUser, isAdmin, navigate]);
 
-  const [members, setMembers] = useState<any[]>([]);
+  const [members, setMembers] = useState<User[]>([]);
   const [selectedUserId, setSelectedUserId] = useState<string>(id || currentUser?._id || '');
   const [data, setData] = useState<MemberPerformanceData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -98,18 +98,18 @@ export default function MemberPerformanceDashboard() {
     try {
       setMembersLoading(true);
       const res = await api.get(apiPaths.USERS.GET_ALL_USERS);
-      const userList = res.data.users || [];
+      const userList: User[] = res.data.users || [];
       setMembers(userList);
 
       if (!id) {
-        const defaultUser = userList.find((u: any) => u._id === currentUser?._id) || userList[0];
+        const defaultUser = userList.find((u) => u._id === currentUser?._id) || userList[0];
         if (defaultUser) {
           setSelectedUserId(defaultUser._id);
         }
       } else {
         setSelectedUserId(id);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Failed to fetch members list:', err);
     } finally {
       setMembersLoading(false);
@@ -128,8 +128,8 @@ export default function MemberPerformanceDashboard() {
       setError('');
       const res = await api.get(apiPaths.USERS.PERFORMANCE.replace(':id', userId));
       setData(res.data.data);
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to load member performance statistics.');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to load member performance statistics.'));
       setData(null);
     } finally {
       setLoading(false);
@@ -166,51 +166,51 @@ export default function MemberPerformanceDashboard() {
   return (
     <PageShell
       title="Member Performance Analytics"
-      subtitle="Individual productivity metrics, task completion rates, project workloads, and activity insights"
+      actions={
+        <>
+          <button
+            type="button"
+            onClick={() => fetchPerformanceData(selectedUserId)}
+            disabled={loading || !selectedUserId}
+            className="btn-secondary text-xs disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleExportData}
+            disabled={loading || !data}
+            className="btn-primary text-xs disabled:opacity-50"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export JSON</span>
+          </button>
+        </>
+      }
     >
       <div className="space-y-4 pb-8">
-        {/* Top Control Bar */}
+        {/* Member Switcher Bar */}
         <div className="card flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-
-            <div className="flex items-center gap-2">
-              <select
-                value={selectedUserId}
-                onChange={(e) => handleSelectMember(e.target.value)}
-                disabled={membersLoading || members.length === 0}
-                className="input-field text-sm font-semibold min-w-[220px]"
-              >
-                {members.length === 0 ? (
-                  <option value="">No members available</option>
-                ) : (
-                  members.map((m) => (
-                    <option key={m._id} value={m._id}>
-                      {m.name} ({m.email})
-                    </option>
-                  ))
-                )}
-              </select>
-            </div>
+          <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            Selected Contributor
           </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => fetchPerformanceData(selectedUserId)}
-              disabled={loading || !selectedUserId}
-              className="btn-secondary text-xs flex items-center gap-1.5"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span>Refresh</span>
-            </button>
-            <button
-              onClick={handleExportData}
-              disabled={loading || !data}
-              className="btn-primary text-xs flex items-center gap-1.5"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Export</span>
-            </button>
-          </div>
+          <select
+            value={selectedUserId}
+            onChange={(e) => handleSelectMember(e.target.value)}
+            disabled={membersLoading || members.length === 0}
+            className="input-field text-sm font-semibold w-full sm:w-80"
+          >
+            {members.length === 0 ? (
+              <option value="">No members available</option>
+            ) : (
+              members.map((m) => (
+                <option key={m._id} value={m._id}>
+                  {m.name} ({m.email})
+                </option>
+              ))
+            )}
+          </select>
         </div>
 
         {/* Content Loading & Error States */}
@@ -286,57 +286,13 @@ export default function MemberPerformanceDashboard() {
               </div>
             </div>
 
-            {/* KPI Stat Cards Strip using reusable KpiStatCard */}
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-              <KpiStatCard
-                title="Total Tasks"
-                value={data.statistics.totalTasks}
-                icon={Layers}
-                subtext="Assigned tasks"
-                colorTheme="slate"
-              />
-
-              <KpiStatCard
-                title="Completion Rate"
-                value={`${data.statistics.completionRate}%`}
-                icon={CheckCircle2}
-                progressBarValue={data.statistics.completionRate}
-                subtext="Task completion %"
-                colorTheme="emerald"
-              />
-
-              <KpiStatCard
-                title="In Progress"
-                value={data.statistics.inProgressTasks}
-                icon={Clock}
-                subtext="Active tasks"
-                colorTheme="sky"
-              />
-
-              <KpiStatCard
-                title="Overdue"
-                value={data.statistics.overdueTasks}
-                icon={AlertTriangle}
-                subtext="Overdue tasks"
-                colorTheme="rose"
-              />
-
-              <KpiStatCard
-                title="30d Velocity"
-                value={data.statistics.completedLast30Days}
-                icon={TrendingUp}
-                subtext="Done in last 30d"
-                colorTheme="indigo"
-              />
-            </div>
-
             {/* Charts Section using shared analytics components */}
             <div className="grid lg:grid-cols-2 gap-4">
-              <StatusDistributionChart
+              <StatusChart
                 byStatus={data.statistics.byStatus}
                 title="Task Status Breakdown"
               />
-              <PriorityBreakdownChart
+              <PriorityChart
                 byPriority={data.statistics.byPriority}
                 title="Task Priority Distribution"
               />

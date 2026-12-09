@@ -1,86 +1,36 @@
-import { useState, useEffect, useContext, useMemo } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useState, useEffect, useContext } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   UserPlus,
   Users,
   UsersRound,
-  Folder,
-  Check,
-  ClipboardCopy,
-  CheckCircle2,
-  AlertTriangle,
   Plus,
-  Pencil,
-  Trash2,
   BarChart2,
-  Crown,
-  Search,
   Shield,
-  UserCheck,
   RefreshCw,
 } from 'lucide-react';
 import { UserContext } from '../../context/UserContext';
-import api from '../../utils/axios';
+import api, { getApiErrorMessage } from '../../utils/axios';
 import { apiPaths } from '../../utils/apiPaths';
 import PageShell from '../../components/common/PageShell';
-import StatCard from '../../components/common/StatCard';
 import NavTabs from '../../components/common/NavTabs';
-import FilterToolbar from '../../components/common/FilterToolbar';
-import AdvancedTable, { RowActions, type Column, type ActionItem } from '../../components/common/AdvancedTable';
-import Modal from '../../components/common/Modal';
 import ConfirmModal from '../../components/common/ConfirmModal';
-import type { User, Task, Project } from '../../types';
+import type { Task, Project } from '../../types';
 
-import ChangeRoleModal, { type CustomRoleOption } from '../../components/users/ChangeRoleModal';
+import ChangeRoleModal, {
+  type MemberForRoleChange,
+} from '../../components/users/ChangeRoleModal';
 import MembersTab from '../../components/users/MembersTab';
 import TeamsTab from '../../components/users/TeamsTab';
-import UserTeamsModal from '../../components/users/UserTeamsModal';
+import UserTeamsModal, {
+  type UserWithTaskCounts,
+  type Team,
+} from '../../components/users/UserTeamsModal';
 import TeamFormModal from '../../components/users/TeamFormModal';
-import InviteMemberModal from '../../components/users/InviteMemberModal';
-
-interface UserWithTaskCounts extends User {
-  pendingTasks?: number;
-  inProgressTasks?: number;
-  completedTasks?: number;
-  customRoleId?: string;
-  membershipId?: string;
-}
-
-interface TeamMember {
-  _id: string;
-  name: string;
-  email: string;
-  profileImageUrl?: string;
-}
-
-interface Team {
-  _id: string;
-  name: string;
-  description?: string;
-  leadId?: TeamMember;
-  memberIds: TeamMember[];
-  parentTeamId?: { _id: string; name: string };
-}
-
-interface InviteModalState {
-  isOpen: boolean;
-  email: string;
-  role: string;
-  customRoleId?: string;
-  loading: boolean;
-  error: string;
-  inviteToken: string | null;
-  copied: boolean;
-  userLookup: {
-    loading: boolean;
-    found: boolean | null;
-    user: { _id: string; name: string; email: string; profileImageUrl?: string } | null;
-  };
-  mode: 'invite' | 'add';
-}
+import InviteMemberModal, { type InviteModalState } from '../../components/users/InviteMemberModal';
 
 function ManageUsers() {
-  const { user, canAccessAdminSuite, hasPermission } = useContext(UserContext);
+  const { user, isAdmin } = useContext(UserContext);
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = searchParams.get('tab') === 'teams' ? 'teams' : 'members';
@@ -89,43 +39,28 @@ function ManageUsers() {
   const [teams, setTeams] = useState<Team[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
-  const [customRoles, setCustomRoles] = useState<CustomRoleOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
-  // Filters for Members Tab
-  const [searchTerm, setSearchTerm] = useState('');
-  const [roleFilter, setRoleFilter] = useState('');
-  const [teamFilter, setTeamFilter] = useState('');
-  const [workloadFilter, setWorkloadFilter] = useState('');
-  const [projectFilter, setProjectFilter] = useState('');
-  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
-
-  // Filters for Teams Tab
-  const [teamSearchTerm, setTeamSearchTerm] = useState('');
-  const [teamViewMode, setTeamViewMode] = useState<'grid' | 'list'>('grid');
-
   // Modals state
   const [inviteModal, setInviteModal] = useState<InviteModalState>({
     isOpen: false,
+    mode: 'create',
+    name: '',
     email: '',
-    role: 'OrgMember',
+    password: '',
+    role: 'Member',
+    weeklyCapacityHours: 40,
     loading: false,
     error: '',
-    inviteToken: null,
+    inviteUrl: null,
     copied: false,
-    userLookup: {
-      loading: false,
-      found: null,
-      user: null,
-    },
-    mode: 'invite',
   });
 
   const [changeRoleModal, setChangeRoleModal] = useState<{
     isOpen: boolean;
-    member: UserWithTaskCounts | null;
+    member: MemberForRoleChange | null;
   }>({
     isOpen: false,
     member: null,
@@ -176,12 +111,11 @@ function ManageUsers() {
     try {
       setLoading(true);
       setError('');
-      const [usersRes, tasksRes, projectsRes, teamsRes, rolesRes] = await Promise.all([
+      const [usersRes, tasksRes, projectsRes, teamsRes] = await Promise.all([
         api.get(apiPaths.USERS.GET_ALL_USERS),
         api.get(apiPaths.TASKS.GET_ALL_TASKS, { params: { topLevel: 'true' } }),
         api.get(apiPaths.PROJECTS.LIST),
         api.get(apiPaths.TEAMS.LIST).catch(() => ({ data: { data: [] } })),
-        api.get(apiPaths.ROLES.LIST).catch(() => ({ data: { data: { customRoles: [] } } })),
       ]);
 
       const userList = Array.isArray(usersRes.data)
@@ -191,8 +125,7 @@ function ManageUsers() {
       setTasks(tasksRes.data?.data?.tasks || []);
       setProjects(projectsRes.data?.data?.projects || []);
       setTeams(teamsRes.data?.data || []);
-      setCustomRoles(rolesRes.data?.data?.customRoles || []);
-    } catch (err: any) {
+    } catch {
       setError('Failed to load data. Please refresh.');
     } finally {
       setLoading(false);
@@ -202,23 +135,6 @@ function ManageUsers() {
   const handleTabChange = (tab: 'members' | 'teams') => {
     setSearchParams({ tab });
   };
-
-  const workloadStats = useMemo(() => {
-    let heavy = 0;
-    let moderate = 0;
-    let light = 0;
-    let idle = 0;
-
-    users.forEach((u) => {
-      const active = (u.pendingTasks || 0) + (u.inProgressTasks || 0);
-      if (active === 0) idle++;
-      else if (active <= 3) light++;
-      else if (active <= 7) moderate++;
-      else heavy++;
-    });
-
-    return { heavy, moderate, light, idle };
-  }, [users]);
 
   const [confirmModal, setConfirmModal] = useState<{
     isOpen: boolean;
@@ -250,8 +166,8 @@ function ManageUsers() {
           setSuccessMsg('Member removed successfully');
           setTimeout(() => setSuccessMsg(''), 3000);
           fetchData();
-        } catch (err: any) {
-          setError(err.response?.data?.message || 'Failed to delete user');
+        } catch (err: unknown) {
+          setError(getApiErrorMessage(err, 'Failed to delete user'));
         } finally {
           setConfirmModal((prev) => ({ ...prev, isOpen: false, loading: false }));
         }
@@ -263,13 +179,6 @@ function ManageUsers() {
     return teams.filter((t) =>
       (t.memberIds || []).some((m) => (typeof m === 'string' ? m === userId : m._id === userId))
     );
-  };
-
-  const getUserLeadTeams = (userId: string) => {
-    return teams.filter((t) => {
-      const leadId = typeof t.leadId === 'string' ? t.leadId : t.leadId?._id;
-      return leadId === userId;
-    });
   };
 
   const handleOpenUserTeamsModal = (u: UserWithTaskCounts) => {
@@ -333,11 +242,11 @@ function ManageUsers() {
       setSuccessMsg(`Updated teams for ${targetUser.name}`);
       setTimeout(() => setSuccessMsg(''), 3000);
       fetchData();
-    } catch (err: any) {
+    } catch (err: unknown) {
       setUserTeamsModal((prev) => ({
         ...prev,
         saving: false,
-        error: err.response?.data?.message || 'Failed to update team assignments',
+        error: getApiErrorMessage(err, 'Failed to update team assignments'),
       }));
     }
   };
@@ -348,18 +257,16 @@ function ManageUsers() {
   const handleOpenInviteModal = () => {
     setInviteModal({
       isOpen: true,
+      mode: 'create',
+      name: '',
       email: '',
-      role: 'OrgMember',
+      password: '',
+      role: 'Member',
+      weeklyCapacityHours: 40,
       loading: false,
       error: '',
-      inviteToken: null,
+      inviteUrl: null,
       copied: false,
-      userLookup: {
-        loading: false,
-        found: null,
-        user: null,
-      },
-      mode: 'invite',
     });
   };
 
@@ -367,89 +274,48 @@ function ManageUsers() {
     setInviteModal((prev) => ({ ...prev, isOpen: false }));
   };
 
-  const handleInviteMember = async () => {
-    if (!user?.activeOrgId) {
-      setInviteModal((prev) => ({ ...prev, error: 'No organization selected' }));
-      return;
-    }
+  const handleCreateUser = async () => {
     setInviteModal((prev) => ({ ...prev, loading: true, error: '' }));
     try {
-      const payload: any = { email: inviteModal.email, role: inviteModal.role };
-      if (inviteModal.role === 'Custom' && inviteModal.customRoleId) {
-        payload.customRoleId = inviteModal.customRoleId;
-      }
-      const response = await api.post(
-        apiPaths.ORG_MEMBERSHIP.INVITE.replace(':orgId', user.activeOrgId),
-        payload
-      );
-      const { inviteToken } = response.data;
-      setInviteModal((prev) => ({ ...prev, loading: false, inviteToken }));
-    } catch (err: any) {
-      const errorMessage = err.response?.data?.message || 'Failed to generate invite token';
+      await api.post(apiPaths.USERS.CREATE_USER, {
+        name: inviteModal.name.trim(),
+        email: inviteModal.email.trim(),
+        password: inviteModal.password,
+        role: inviteModal.role,
+        weeklyCapacityHours: inviteModal.weeklyCapacityHours,
+      });
+      handleCloseInviteModal();
+      setSuccessMsg('Member created successfully');
+      setTimeout(() => setSuccessMsg(''), 3000);
+      fetchData();
+    } catch (err: unknown) {
+      const errorMessage = getApiErrorMessage(err, 'Failed to create user');
       setInviteModal((prev) => ({ ...prev, loading: false, error: errorMessage }));
     }
   };
 
-  const lookupUser = async (email: string) => {
-    if (!email || !email.includes('@')) {
-      setInviteModal((prev) => ({
-        ...prev,
-        userLookup: { loading: false, found: null, user: null },
-      }));
-      return;
-    }
-    setInviteModal((prev) => ({
-      ...prev,
-      userLookup: { ...prev.userLookup, loading: true },
-    }));
-
-    try {
-      const response = await api.get(
-        apiPaths.ORGS.CHECK_USER.replace(':email', encodeURIComponent(email))
-      );
-      const { exists, user: foundUser } = response.data;
-      setInviteModal((prev) => ({
-        ...prev,
-        userLookup: { loading: false, found: exists, user: foundUser },
-        mode: exists ? 'add' : 'invite',
-      }));
-    } catch (err) {
-      setInviteModal((prev) => ({
-        ...prev,
-        userLookup: { loading: false, found: null, user: null },
-        mode: 'invite',
-      }));
-    }
-  };
-
-  const handleAddMember = async () => {
-    if (!user?.activeOrgId || !inviteModal.userLookup.user) {
-      setInviteModal((prev) => ({ ...prev, error: 'No organization or user selected' }));
-      return;
-    }
+  const handleGenerateInvite = async () => {
     setInviteModal((prev) => ({ ...prev, loading: true, error: '' }));
     try {
-      const payload: any = { email: inviteModal.email, role: inviteModal.role };
-      if (inviteModal.role === 'Custom' && inviteModal.customRoleId) {
-        payload.customRoleId = inviteModal.customRoleId;
+      const payload: { email?: string; role: 'Admin' | 'Member' } = {
+        role: inviteModal.role,
+      };
+      if (inviteModal.email.trim()) {
+        payload.email = inviteModal.email.trim();
       }
-      await api.post(apiPaths.ORGS.ADD_MEMBER.replace(':orgId', user.activeOrgId), payload);
-      setInviteModal((prev) => ({ ...prev, loading: false }));
-      handleCloseInviteModal();
-      setSuccessMsg('Member added successfully');
-      setTimeout(() => setSuccessMsg(''), 3000);
-      fetchData();
-    } catch (err: any) {
-      const errorMessage = err.response?.data?.message || 'Failed to add member';
+      const response = await api.post(apiPaths.USERS.INVITE, payload);
+      const { inviteUrl } = response.data;
+      setInviteModal((prev) => ({ ...prev, loading: false, inviteUrl }));
+    } catch (err: unknown) {
+      const errorMessage = getApiErrorMessage(err, 'Failed to generate invite link');
       setInviteModal((prev) => ({ ...prev, loading: false, error: errorMessage }));
     }
   };
 
   const copyInviteLink = async () => {
-    if (inviteModal.inviteToken) {
-      const inviteLink = `${window.location.origin}/signup?invite=${inviteModal.inviteToken}`;
+    if (inviteModal.inviteUrl) {
       try {
-        await navigator.clipboard.writeText(inviteLink);
+        await navigator.clipboard.writeText(inviteModal.inviteUrl);
         setInviteModal((prev) => ({ ...prev, copied: true }));
         setTimeout(() => {
           setInviteModal((prev) => ({ ...prev, copied: false }));
@@ -523,11 +389,11 @@ function ManageUsers() {
       setTeamFormModal((prev) => ({ ...prev, isOpen: false, saving: false }));
       setTimeout(() => setSuccessMsg(''), 3000);
       fetchData();
-    } catch (err: any) {
+    } catch (err: unknown) {
       setTeamFormModal((prev) => ({
         ...prev,
         saving: false,
-        error: err.response?.data?.message || 'Failed to save team',
+        error: getApiErrorMessage(err, 'Failed to save team'),
       }));
     }
   };
@@ -545,8 +411,8 @@ function ManageUsers() {
           setSuccessMsg('Team deleted successfully');
           setTimeout(() => setSuccessMsg(''), 3000);
           fetchData();
-        } catch (err: any) {
-          setError(err.response?.data?.message || 'Failed to delete team');
+        } catch (err: unknown) {
+          setError(getApiErrorMessage(err, 'Failed to delete team'));
         } finally {
           setConfirmModal((prev) => ({ ...prev, isOpen: false, loading: false }));
         }
@@ -558,249 +424,70 @@ function ManageUsers() {
     navigate(`/teams/${team._id}/performance`);
   };
 
-  // ----------------------------------------------------
-  // Computations
-  // ----------------------------------------------------
-  const getTotalTasks = (u: UserWithTaskCounts) =>
-    (u.pendingTasks || 0) + (u.inProgressTasks || 0) + (u.completedTasks || 0);
-
-  const getWorkloadStatus = (u: UserWithTaskCounts) => {
-    const active = (u.pendingTasks || 0) + (u.inProgressTasks || 0);
-    if (active === 0)
-      return { label: 'Idle', color: 'text-slate-500', bg: 'bg-slate-500/15', bar: 'bg-slate-500' };
-    if (active <= 3)
-      return {
-        label: 'Light',
-        color: 'text-emerald-400',
-        bg: 'bg-emerald-500/15',
-        bar: 'bg-emerald-500',
-      };
-    if (active <= 7)
-      return {
-        label: 'Moderate',
-        color: 'text-blue-400',
-        bg: 'bg-blue-500/15',
-        bar: 'bg-blue-500',
-      };
-    if (active <= 12)
-      return {
-        label: 'Heavy',
-        color: 'text-amber-400',
-        bg: 'bg-amber-500/15',
-        bar: 'bg-amber-500',
-      };
-    return {
-      label: 'Overloaded',
-      color: 'text-rose-400',
-      bg: 'bg-rose-500/15',
-      bar: 'bg-rose-500',
-    };
-  };
-
-  const getCompletionRate = (u: UserWithTaskCounts) => {
-    const total = getTotalTasks(u);
-    if (total === 0) return 0;
-    return Math.round(((u.completedTasks || 0) / total) * 100);
-  };
-
-  const getUserProjects = (userId: string) => {
-    const projectIds = new Set<string>();
-    tasks.forEach((t) => {
-      const assigneeId = typeof t.assignedTo === 'string' ? t.assignedTo : t.assignedTo?._id;
-      if (assigneeId === userId && t.projectId) {
-        const pid = typeof t.projectId === 'string' ? t.projectId : t.projectId?._id;
-        if (pid) projectIds.add(pid);
-      }
-    });
-    return projects.filter((p) => projectIds.has(p._id));
-  };
-
-  const filteredUsers = useMemo(() => {
-    return users.filter((u) => {
-      const matchesSearch =
-        !searchTerm ||
-        u.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        u.email.toLowerCase().includes(searchTerm.toLowerCase());
-      const matchesRole = !roleFilter || u.role === roleFilter;
-
-      let matchesTeam = true;
-      if (teamFilter) {
-        const uTeams = getUserTeams(u._id);
-        matchesTeam = uTeams.some((t) => t._id === teamFilter);
-      }
-
-      const wl = getWorkloadStatus(u);
-      const matchesWorkload =
-        !workloadFilter || wl.label.toLowerCase() === workloadFilter.toLowerCase();
-
-      let matchesProject = true;
-      if (projectFilter) {
-        const userProjects = getUserProjects(u._id);
-        matchesProject = userProjects.some((p) => p._id === projectFilter);
-      }
-
-      return matchesSearch && matchesRole && matchesTeam && matchesWorkload && matchesProject;
-    });
-  }, [users, searchTerm, roleFilter, teamFilter, workloadFilter, projectFilter, tasks, projects, teams]);
-
-  const filteredTeams = useMemo(() => {
-    return teams.filter((t) => {
-      if (!teamSearchTerm) return true;
-      const term = teamSearchTerm.toLowerCase();
-      const leadName = typeof t.leadId === 'object' ? t.leadId?.name || '' : '';
-      return (
-        t.name.toLowerCase().includes(term) ||
-        (t.description && t.description.toLowerCase().includes(term)) ||
-        leadName.toLowerCase().includes(term)
-      );
-    });
-  }, [teams, teamSearchTerm]);
-
-  const projectsWithMembers = useMemo(() => {
-    const map: Record<string, Set<string>> = {};
-    tasks.forEach((t) => {
-      const assigneeId = typeof t.assignedTo === 'string' ? t.assignedTo : t.assignedTo?._id;
-      const pid = typeof t.projectId === 'string' ? t.projectId : t.projectId?._id;
-      if (assigneeId && pid) {
-        if (!map[pid]) map[pid] = new Set();
-        map[pid].add(assigneeId);
-      }
-    });
-    return map;
-  }, [tasks]);
-
-  if (!user || !canAccessAdminSuite()) {
+  if (!user || !isAdmin) {
     return (
-      <PageShell title="Access Denied" subtitle="You don't have permission to access this page." />
+      <PageShell title="Access Denied" subtitle="Only Admins can access Users & Teams management." />
     );
   }
 
   return (
     <PageShell
       title="Users & Teams"
-      subtitle="Manage organization members, team structures, workloads, and department reporting"
       actions={
-        <div className="flex flex-col gap-1 p-1">
-          <button
-            type="button"
-            onClick={fetchData}
-            className="w-full text-left px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 rounded-lg transition-colors"
-          >
-            <RefreshCw className={`w-4 h-4 text-slate-500 ${loading ? 'animate-spin' : ''}`} />
-            Refresh Data
+        <>
+          <button type="button" onClick={fetchData} className="btn-secondary text-xs">
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
           </button>
-          {activeTab === 'members' && hasPermission('member:invite') && (
-            <button
-              type="button"
-              onClick={handleOpenInviteModal}
-              className="w-full text-left px-3.5 py-2 text-xs font-semibold text-primary hover:bg-primary/10 flex items-center gap-2 rounded-lg transition-colors"
-            >
-              <UserPlus className="w-4 h-4 text-primary" />
-              Invite Member
+          {activeTab === 'members' && isAdmin && (
+            <button type="button" onClick={handleOpenInviteModal} className="btn-primary text-xs">
+              <UserPlus className="w-3.5 h-3.5" />
+              Add Member / Invite
             </button>
           )}
-          {activeTab === 'teams' && hasPermission('team:manage') && (
-            <button
-              type="button"
-              onClick={handleOpenCreateTeam}
-              className="w-full text-left px-3.5 py-2 text-xs font-semibold text-primary hover:bg-primary/10 flex items-center gap-2 rounded-lg transition-colors"
-            >
-              <Plus className="w-4 h-4 text-primary" />
+          {activeTab === 'teams' && isAdmin && (
+            <button type="button" onClick={handleOpenCreateTeam} className="btn-primary text-xs">
+              <Plus className="w-3.5 h-3.5" />
               Create Team
             </button>
           )}
-        </div>
+        </>
       }
     >
       <div className="space-y-5">
         {error && <div className="alert-error mb-2">{error}</div>}
         {successMsg && (
-          <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-lg px-4 py-2.5 text-sm text-emerald-400 font-medium">
+          <div className="alert-success text-xs font-semibold">
             {successMsg}
           </div>
         )}
 
-        {/* Organization KPI Overview Strip */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <StatCard
-            title="Total Members"
-            value={users.length}
-            icon={Users}
-            colorTheme="slate"
-            subtext="Organization directory"
-          />
-          <StatCard
-            title="Active Teams"
-            value={teams.length}
-            icon={UsersRound}
-            colorTheme="indigo"
-            subtext="Department groups"
-          />
-          <StatCard
-            title="Total Tasks Scope"
-            value={tasks.length}
-            icon={BarChart2}
-            colorTheme="sky"
-            subtext="Assigned organization tasks"
-          />
-          <StatCard
-            title="Custom Roles"
-            value={customRoles.length}
-            icon={Shield}
-            colorTheme="emerald"
-            subtext="Configured permission roles"
-          />
-        </div>
+        {/* Navigation Tabs */}
 
-        {/* Unified Tab Navigation & Action Toolbar */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-1">
+        {/* Unified Tab Navigation */}
+        <div className="pb-1">
           <NavTabs<'members' | 'teams'>
             tabs={[
               { id: 'members', label: 'Members', icon: Users, badge: users.length },
-              ...(hasPermission('team:view')
-                ? [{ id: 'teams' as const, label: 'Teams', icon: UsersRound, badge: teams.length }]
-                : []),
+              { id: 'teams', label: 'Teams', icon: UsersRound, badge: teams.length },
             ]}
             activeTab={activeTab}
             onChange={handleTabChange}
           />
-
-          <div className="flex items-center gap-2 shrink-0">
-            {activeTab === 'members' && hasPermission('member:invite') && (
-              <button
-                type="button"
-                onClick={handleOpenInviteModal}
-                className="btn-primary text-xs font-bold flex items-center gap-1.5 px-4 py-2 rounded-xl shadow-xs"
-              >
-                <UserPlus className="w-4 h-4" />
-                <span>Invite Member</span>
-              </button>
-            )}
-            {activeTab === 'teams' && hasPermission('team:manage') && (
-              <button
-                type="button"
-                onClick={handleOpenCreateTeam}
-                className="btn-primary text-xs font-bold flex items-center gap-1.5 px-4 py-2 rounded-xl shadow-xs"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Create Team</span>
-              </button>
-            )}
-          </div>
         </div>
 
         {/* TAB 1: MEMBERS */}
         {activeTab === 'members' && (
           <MembersTab
-            users={users as any}
+            users={users}
             teams={teams}
             tasks={tasks}
             projects={projects}
             loading={loading}
-            hasPermission={hasPermission}
-            customRoles={customRoles}
-            onOpenUserTeamsModal={(u) => handleOpenUserTeamsModal(u as any)}
-            onOpenChangeRoleModal={(member) => setChangeRoleModal({ isOpen: true, member: member as any })}
+            isAdmin={isAdmin}
+            currentUserId={user._id}
+            onOpenUserTeamsModal={(u) => handleOpenUserTeamsModal(u)}
+            onOpenChangeRoleModal={(member) => setChangeRoleModal({ isOpen: true, member })}
             onDeleteUser={handleDeleteUser}
           />
         )}
@@ -810,7 +497,7 @@ function ManageUsers() {
           <TeamsTab
             teams={teams}
             loading={loading}
-            hasPermission={hasPermission}
+            isAdmin={isAdmin}
             onOpenCreateTeam={handleOpenCreateTeam}
             onOpenEditTeam={handleOpenEditTeam}
             onDeleteTeam={handleDeleteTeam}
@@ -857,11 +544,11 @@ function ManageUsers() {
         leadId={teamFormModal.leadId}
         memberIds={teamFormModal.memberIds}
         parentTeamId={teamFormModal.parentTeamId}
-        onChangeField={(field: string, value: any) => setTeamFormModal((prev) => ({ ...prev, [field]: value }))}
+        onChangeField={(field: string, value: string | string[]) => setTeamFormModal((prev) => ({ ...prev, [field]: value }))}
         onSave={handleSaveTeam}
         saving={teamFormModal.saving}
         error={teamFormModal.error}
-        users={users as any}
+        users={users}
         teams={teams}
         editingTeamId={teamFormModal.teamId}
       />
@@ -871,27 +558,21 @@ function ManageUsers() {
       {/* Invite Member Modal */}
       <InviteMemberModal
         state={inviteModal}
-        customRoles={customRoles}
         onClose={handleCloseInviteModal}
-        onChangeEmail={(email) => {
-          setInviteModal((prev) => ({ ...prev, email }));
-          if (email.includes('@')) {
-            lookupUser(email);
-          }
-        }}
-        onChangeRole={(role, customRoleId) =>
-          setInviteModal((prev) => ({ ...prev, role, customRoleId }))
+        onChangeMode={(mode) =>
+          setInviteModal((prev) => ({ ...prev, mode, error: '', inviteUrl: null }))
         }
-        onInvite={handleInviteMember}
-        onAdd={handleAddMember}
+        onChangeField={(field, value) =>
+          setInviteModal((prev) => ({ ...prev, [field]: value }))
+        }
+        onCreateUser={handleCreateUser}
+        onGenerateInvite={handleGenerateInvite}
         onCopyLink={copyInviteLink}
-        hasInvitePermission={hasPermission('member:invite')}
       />
 
       <ChangeRoleModal
         isOpen={changeRoleModal.isOpen}
         member={changeRoleModal.member}
-        customRoles={customRoles}
         onClose={() => setChangeRoleModal({ isOpen: false, member: null })}
         onSuccess={() => {
           setSuccessMsg('Member role updated successfully');

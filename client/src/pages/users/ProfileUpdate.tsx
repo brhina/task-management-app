@@ -1,14 +1,13 @@
 import { useState, useContext, useEffect, useCallback, type FormEvent, type ChangeEvent } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { UserContext } from '../../context/UserContext';
-import api from '../../utils/axios';
+import api, { getApiErrorMessage } from '../../utils/axios';
 import { apiPaths } from '../../utils/apiPaths';
 import { getAbsoluteImageUrl } from '../../utils/imageUtils';
 import PageShell from '../../components/common/PageShell';
 import ConfirmModal from '../../components/common/ConfirmModal';
 import NavTabs, { type TabItem } from '../../components/common/NavTabs';
 import { validatePassword, getPasswordStrengthLabel } from '../../utils/validation';
-import { ROLE_LABELS } from '../../constants/permissions';
 import {
   User as UserIcon,
   Mail,
@@ -64,7 +63,7 @@ interface MemberPerformanceData {
 }
 
 function ProfileUpdate() {
-  const { user, updateUser, clearUser, getEffectiveRole } = useContext(UserContext);
+  const { user, updateUser, clearUser } = useContext(UserContext);
   const navigate = useNavigate();
 
   const [activeTab, setActiveTab] = useState<ProfileTab>('general');
@@ -239,7 +238,7 @@ function ProfileUpdate() {
       if (profileImage) {
         try {
           imageUrl = await uploadImage();
-        } catch (err) {
+        } catch {
           setError('Failed to upload profile image. Please try again.');
           setLoading(false);
           return;
@@ -270,9 +269,9 @@ function ProfileUpdate() {
 
       setSuccess('Profile details updated successfully!');
       setTimeout(() => setSuccess(''), 4000);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error updating profile:', err);
-      setError(err.response?.data?.message || 'Failed to update profile');
+      setError(getApiErrorMessage(err, 'Failed to update profile'));
     } finally {
       setLoading(false);
     }
@@ -324,9 +323,9 @@ function ProfileUpdate() {
         confirmPassword: '',
       }));
       setTimeout(() => setSuccess(''), 4000);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error updating password:', err);
-      setError(err.response?.data?.message || 'Failed to update password');
+      setError(getApiErrorMessage(err, 'Failed to update password'));
     } finally {
       setLoading(false);
     }
@@ -345,23 +344,19 @@ function ProfileUpdate() {
   const pwordStrength = validatePassword(formData.password);
   const pwordLabel = getPasswordStrengthLabel(pwordStrength);
 
-  const effectiveRole = getEffectiveRole();
-  const displayRoleLabel = effectiveRole
-    ? ROLE_LABELS[effectiveRole as keyof typeof ROLE_LABELS] || effectiveRole
-    : user.role;
+  const displayRoleLabel = user.role || 'Member';
 
   const tabs: TabItem<ProfileTab>[] = [
     { id: 'general', label: 'General Info', icon: UserIcon },
     { id: 'security', label: 'Security & Password', icon: Lock },
     { id: 'productivity', label: 'Productivity Snapshot', icon: TrendingUp },
-    { id: 'workspaces', label: 'Workspaces & Teams', icon: Users },
+    { id: 'workspaces', label: 'Teams', icon: Users },
     { id: 'preferences', label: 'Preferences', icon: Bell },
   ];
 
   return (
     <PageShell
       title="User Profile & Settings"
-      subtitle="Manage your personal account preferences, identity, security, and team affiliations"
     >
       <div className="space-y-4 pb-8 max-w-7xl mx-auto">
         {/* Global Notifications */}
@@ -396,13 +391,13 @@ function ProfileUpdate() {
         )}
 
         {/* Profile Hero Banner */}
-        <div className="card overflow-hidden relative border border-app-border">
+        <div className="card p-0 overflow-hidden relative border border-app-border">
           {/* Header background accent gradient */}
-          <div className="h-28 bg-gradient-to-r from-sky-500 via-primary to-indigo-600 rounded-t-lg -mx-4 -mt-4 relative">
-            <div className="absolute inset-0 bg-black/10"></div>
+          <div className="h-24 sm:h-28 bg-gradient-to-r from-primary via-sky-500 to-primary-hover relative">
+            <div className="absolute inset-0 bg-black/5"></div>
           </div>
 
-          <div className="relative px-2 sm:px-4 pb-2 flex flex-col md:flex-row md:items-end justify-between gap-4 -mt-12">
+          <div className="relative px-4 sm:px-6 pb-5 flex flex-col md:flex-row md:items-end justify-between gap-4 -mt-12">
             {/* Avatar & Basic Info */}
             <div className="flex flex-col sm:flex-row sm:items-end gap-4">
               <div className="relative group shrink-0">
@@ -537,14 +532,14 @@ function ProfileUpdate() {
           </div>
 
           <div className="card p-3 flex items-center gap-3">
-            <div className="p-2 rounded-lg bg-indigo-50 text-indigo-600">
+            <div className="p-2 rounded-lg bg-primary-light text-primary">
               <TrendingUp className="w-4 h-4" />
             </div>
             <div>
               <div className="text-[10px] uppercase font-semibold text-slate-400">
                 30d Velocity
               </div>
-              <div className="text-base font-bold text-indigo-700 tabular-nums">
+              <div className="text-base font-bold text-primary-hover tabular-nums">
                 {perfData?.statistics?.completedLast30Days ?? 0} Done
               </div>
             </div>
@@ -585,9 +580,6 @@ function ProfileUpdate() {
                 <UserIcon className="w-4 h-4 text-primary" />
                 Personal & Contact Details
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Update your identity details, display name, and avatar picture across the platform.
-              </p>
             </div>
 
             <form onSubmit={handleUpdateGeneralProfile} className="space-y-5">
@@ -688,9 +680,6 @@ function ProfileUpdate() {
                     <Shield className="w-4 h-4 text-primary" />
                     {user.role}
                   </div>
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    Defines platform-wide default authorization permissions.
-                  </p>
                 </div>
 
                 <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
@@ -701,9 +690,6 @@ function ProfileUpdate() {
                     <Building className="w-4 h-4 text-indigo-500" />
                     {displayRoleLabel}
                   </div>
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    Active role in your current organization context.
-                  </p>
                 </div>
               </div>
 
@@ -745,9 +731,6 @@ function ProfileUpdate() {
                 <KeyRound className="w-4 h-4 text-primary" />
                 Security & Password Management
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Update your account password and review security options.
-              </p>
             </div>
 
             <form onSubmit={handleUpdatePassword} className="space-y-5">
@@ -916,15 +899,10 @@ function ProfileUpdate() {
         {activeTab === 'productivity' && (
           <div className="card space-y-5">
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-              <div>
-                <h2 className="text-base font-semibold text-slate-800 flex items-center gap-2">
-                  <TrendingUp className="w-4 h-4 text-primary" />
-                  Personal Productivity & Performance Summary
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Overview of your assigned tasks, workload status, and completion metrics.
-                </p>
-              </div>
+              <h2 className="text-base font-semibold text-slate-800 flex items-center gap-2">
+                <TrendingUp className="w-4 h-4 text-primary" />
+                Personal Productivity & Performance Summary
+              </h2>
 
               <Link
                 to={`/users/${user._id}/performance`}
@@ -998,11 +976,8 @@ function ProfileUpdate() {
             <div className="border-b border-gray-100 pb-3">
               <h2 className="text-base font-semibold text-slate-800 flex items-center gap-2">
                 <Users className="w-4 h-4 text-primary" />
-                Workspaces & Team Memberships
+                Team Memberships
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Teams and organizations you are currently a member of.
-              </p>
             </div>
 
             {/* Teams List */}
@@ -1046,20 +1021,12 @@ function ProfileUpdate() {
                 <Bell className="w-4 h-4 text-primary" />
                 Account Preferences & Notification Center
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Customize your email notifications, digest frequency, and alert channels.
-              </p>
             </div>
 
             <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="text-xs font-bold text-slate-800 flex items-center gap-2">
-                  <Bell className="w-4 h-4 text-primary" />
-                  Notification Preferences & Alert Channels
-                </div>
-                <p className="text-xs text-slate-500">
-                  Configure detailed alert settings for task assignments, due dates, project updates, and daily digests.
-                </p>
+              <div className="text-xs font-bold text-slate-800 flex items-center gap-2">
+                <Bell className="w-4 h-4 text-primary" />
+                Notification Preferences & Alert Channels
               </div>
 
               <Link to="/settings/notifications" className="btn-primary text-xs shrink-0">

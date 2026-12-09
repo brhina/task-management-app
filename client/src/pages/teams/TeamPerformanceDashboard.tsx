@@ -16,11 +16,11 @@ import {
   Layers,
 } from 'lucide-react';
 import { apiPaths } from '../../utils/apiPaths';
-import api from '../../utils/axios';
+import api, { getApiErrorMessage } from '../../utils/axios';
+import type { Team } from '../../components/users/UserTeamsModal';
 import PageShell from '../../components/common/PageShell';
-import KpiStatCard from '../../components/analytics/KpiStatCard';
-import StatusDistributionChart from '../../components/analytics/StatusDistributionChart';
-import PriorityBreakdownChart from '../../components/analytics/PriorityBreakdownChart';
+import StatusChart from '../../components/insights/StatusChart';
+import PriorityChart from '../../components/insights/PriorityChart';
 import RecentTaskActivityTree from '../../components/users/RecentTaskActivityTree';
 
 interface MemberPerformance {
@@ -106,7 +106,7 @@ export default function TeamPerformanceDashboard() {
   const { id } = useParams<{ id?: string }>();
   const navigate = useNavigate();
 
-  const [teams, setTeams] = useState<any[]>([]);
+  const [teams, setTeams] = useState<Team[]>([]);
   const [selectedTeamId, setSelectedTeamId] = useState<string>(id || '');
   const [data, setData] = useState<TeamDashboardData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -126,7 +126,7 @@ export default function TeamPerformanceDashboard() {
       } else if (id) {
         setSelectedTeamId(id);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Failed to fetch teams list:', err);
     } finally {
       setTeamsLoading(false);
@@ -145,8 +145,8 @@ export default function TeamPerformanceDashboard() {
       setError('');
       const res = await api.get(apiPaths.TEAMS.DASHBOARD.replace(':id', teamId));
       setData(res.data.data);
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to load team dashboard statistics.');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to load team dashboard statistics.'));
       setData(null);
     } finally {
       setLoading(false);
@@ -183,51 +183,51 @@ export default function TeamPerformanceDashboard() {
   return (
     <PageShell
       title="Team Performance Dashboard"
-      subtitle="Real-time analytics, task progress distribution, workload capacity, and member performance metrics"
+      actions={
+        <>
+          <button
+            type="button"
+            onClick={() => fetchDashboardData(selectedTeamId)}
+            disabled={loading || !selectedTeamId}
+            className="btn-secondary text-xs disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleExportData}
+            disabled={loading || !data}
+            className="btn-primary text-xs disabled:opacity-50"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export JSON</span>
+          </button>
+        </>
+      }
     >
       <div className="space-y-4 pb-8">
-        {/* Top Control Bar matching app style */}
+        {/* Team Switcher Bar */}
         <div className="card flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-
-            <div className="flex items-center gap-2">
-              <select
-                value={selectedTeamId}
-                onChange={(e) => handleSelectTeam(e.target.value)}
-                disabled={teamsLoading || teams.length === 0}
-                className="input-field text-sm font-semibold min-w-[200px]"
-              >
-                {teams.length === 0 ? (
-                  <option value="">No teams available</option>
-                ) : (
-                  teams.map((t) => (
-                    <option key={t._id} value={t._id}>
-                      {t.name} ({t.memberIds?.length || 0} members)
-                    </option>
-                  ))
-                )}
-              </select>
-            </div>
+          <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            Selected Team
           </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => fetchDashboardData(selectedTeamId)}
-              disabled={loading || !selectedTeamId}
-              className="btn-secondary text-xs flex items-center gap-1.5"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span>Refresh</span>
-            </button>
-            <button
-              onClick={handleExportData}
-              disabled={loading || !data}
-              className="btn-primary text-xs flex items-center gap-1.5"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Export</span>
-            </button>
-          </div>
+          <select
+            value={selectedTeamId}
+            onChange={(e) => handleSelectTeam(e.target.value)}
+            disabled={teamsLoading || teams.length === 0}
+            className="input-field text-sm font-semibold w-full sm:w-80"
+          >
+            {teams.length === 0 ? (
+              <option value="">No teams available</option>
+            ) : (
+              teams.map((t) => (
+                <option key={t._id} value={t._id}>
+                  {t.name} ({t.memberIds?.length || 0} members)
+                </option>
+              ))
+            )}
+          </select>
         </div>
 
         {/* Content Loading & Error States */}
@@ -278,57 +278,13 @@ export default function TeamPerformanceDashboard() {
               </div>
             </div>
 
-            {/* KPI Stat Cards Strip using shared component */}
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-              <KpiStatCard
-                title="Total Tasks"
-                value={data.statistics.totalTasks}
-                icon={Layers}
-                subtext="All team tasks"
-                colorTheme="slate"
-              />
-
-              <KpiStatCard
-                title="Completion Rate"
-                value={`${data.statistics.completionRate}%`}
-                icon={CheckCircle2}
-                progressBarValue={data.statistics.completionRate}
-                subtext="Completion %"
-                colorTheme="emerald"
-              />
-
-              <KpiStatCard
-                title="In Progress"
-                value={data.statistics.inProgressTasks}
-                icon={Clock}
-                subtext="Active workload"
-                colorTheme="sky"
-              />
-
-              <KpiStatCard
-                title="Overdue"
-                value={data.statistics.overdueTasks}
-                icon={AlertTriangle}
-                subtext="Needs action"
-                colorTheme="rose"
-              />
-
-              <KpiStatCard
-                title="30d Velocity"
-                value={data.statistics.completedLast30Days}
-                icon={TrendingUp}
-                subtext="Recent velocity"
-                colorTheme="indigo"
-              />
-            </div>
-
             {/* Charts Section using shared analytics components */}
             <div className="grid lg:grid-cols-2 gap-4">
-              <StatusDistributionChart
+              <StatusChart
                 byStatus={data.statistics.byStatus}
                 title="Status Distribution"
               />
-              <PriorityBreakdownChart
+              <PriorityChart
                 byPriority={data.statistics.byPriority}
                 title="Priority Breakdown"
               />
