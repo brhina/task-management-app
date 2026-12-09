@@ -4,12 +4,14 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import { BASE_URL, apiPaths } from '../utils/apiPaths';
 import api from '../utils/axios';
+import { playNotificationChime } from '../utils/audio';
 import { UserContext } from './UserContext';
 
 export interface AppNotification {
@@ -23,29 +25,10 @@ export interface AppNotification {
   createdAt: string;
 }
 
-export function playNotificationChime() {
-  try {
-    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(587.33, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.15);
-
-    gain.gain.setValueAtTime(0.15, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.3);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-
-    osc.start();
-    osc.stop(ctx.currentTime + 0.3);
-  } catch (e) {
-    // Audio context may be restricted by browser until user gesture
-  }
+interface PresenceEntry {
+  userId: string;
+  name?: string;
+  viewingTaskId?: string | null;
 }
 
 interface SocketContextValue {
@@ -59,7 +42,7 @@ interface SocketContextValue {
   markAllRead: () => Promise<void>;
   deleteNotification: (id: string) => Promise<void>;
   clearNotifications: (readOnly?: boolean) => Promise<void>;
-  presence: Record<string, { userId: string; name?: string }>;
+  presence: Record<string, PresenceEntry>;
 }
 
 const SocketContext = createContext<SocketContextValue>({
@@ -82,19 +65,47 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   const [connected, setConnected] = useState(false);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
-  const [presence, setPresence] = useState<
-    Record<string, { userId: string; name?: string }>
-  >({});
+  const [presence, setPresence] = useState<Record<string, PresenceEntry>>({});
+  const soundPrefsRef = useRef<{ soundEnabled: boolean; doNotDisturb: boolean }>({
+    soundEnabled: true,
+    doNotDisturb: false,
+  });
 
   const refreshNotifications = useCallback(async () => {
     if (!localStorage.getItem('token')) return;
     try {
-      const res = await api.get(apiPaths.NOTIFICATIONS.LIST);
-      setNotifications(res.data.data?.notifications || []);
-      setUnreadCount(res.data.data?.unreadCount || 0);
+      const [listRes, prefRes] = await Promise.all([
+        api.get(apiPaths.NOTIFICATIONS.LIST),
+        api.get(apiPaths.NOTIFICATIONS.PREFERENCES).catch(() => null),
+      ]);
+      setNotifications(listRes.data.data?.notifications || []);
+      setUnreadCount(listRes.data.data?.unreadCount || 0);
+      const prefs = prefRes?.data?.data;
+      if (prefs) {
+        soundPrefsRef.current = {
+          soundEnabled: prefs.soundEnabled ?? true,
+          doNotDisturb: prefs.doNotDisturb ?? false,
+        };
+      }
     } catch (err) {
       console.error(err);
     }
+  }, []);
+
+  useEffect(() => {
+    const onPrefsUpdated = (e: Event) => {
+      const detail = (
+        e as CustomEvent<{ soundEnabled?: boolean; doNotDisturb?: boolean }>
+      ).detail;
+      if (!detail) return;
+      soundPrefsRef.current = {
+        soundEnabled: detail.soundEnabled ?? soundPrefsRef.current.soundEnabled,
+        doNotDisturb: detail.doNotDisturb ?? soundPrefsRef.current.doNotDisturb,
+      };
+    };
+    window.addEventListener('notification-prefs-updated', onPrefsUpdated);
+    return () =>
+      window.removeEventListener('notification-prefs-updated', onPrefsUpdated);
   }, []);
 
   useEffect(() => {
@@ -104,7 +115,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       return;
     }
     void refreshNotifications();
-  }, [user?._id, user?.activeOrgId, refreshNotifications]);
+  }, [user?._id, refreshNotifications]);
 
   useEffect(() => {
     if (!user) {
@@ -122,17 +133,18 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       transports: ['websocket', 'polling'],
     });
 
-    s.on('connect', () => {
-      setConnected(true);
-      const orgId = localStorage.getItem('activeOrgId');
-      if (orgId) s.emit('join_org', orgId);
-    });
+    s.on('connect', () => setConnected(true));
     s.on('disconnect', () => setConnected(false));
 
     s.on('notification', (n: AppNotification) => {
       setNotifications((prev) => [n, ...prev].slice(0, 50));
       setUnreadCount((c) => c + 1);
-      playNotificationChime();
+      if (
+        soundPrefsRef.current.soundEnabled &&
+        !soundPrefsRef.current.doNotDisturb
+      ) {
+        playNotificationChime();
+      }
     });
 
     s.on(
@@ -146,37 +158,21 @@ export function SocketProvider({ children }: { children: ReactNode }) {
             next[p.userId] = {
               userId: p.userId,
               name: p.name,
+              viewingTaskId: p.viewingTaskId,
             };
-            (next[p.userId] as any).viewingTaskId = p.viewingTaskId;
           }
           return next;
         });
       },
     );
 
-    // Re-join org when active org changes
-    const onStorage = () => {
-      const orgId = localStorage.getItem('activeOrgId');
-      if (orgId && s.connected) s.emit('join_org', orgId);
-    };
-    window.addEventListener('storage', onStorage);
-
     setSocket(s);
 
     return () => {
-      window.removeEventListener('storage', onStorage);
       s.disconnect();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?._id]);
-
-  // Re-join org when user context org changes
-  useEffect(() => {
-    const orgId = localStorage.getItem('activeOrgId');
-    if (socket?.connected && orgId) {
-      socket.emit('join_org', orgId);
-    }
-  }, [socket, user?.activeOrgId]);
 
   const markRead = useCallback(async (id: string) => {
     await api.put(apiPaths.NOTIFICATIONS.READ.replace(':id', id));

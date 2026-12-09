@@ -9,15 +9,9 @@ import {
   AlertCircle,
   CheckCircle2,
   ShieldCheck,
-  Shield,
   Key,
-  UserPlus,
   LogIn,
-  Info,
-  Building2,
   Zap,
-  // ArrowRight, // Enterprise Center disabled — was used in Step 2 plan selection
-  // ArrowLeft,  // Enterprise Center disabled — was used in Step 2 plan selection
   Check,
   ChevronDown,
   ChevronUp
@@ -39,45 +33,22 @@ interface FieldErrors {
   email?: string;
   password?: string;
   confirmPassword?: string;
-  workspaceName?: string;
   profileImageUrl?: string;
   adminInviteToken?: string;
 }
 
-// Enterprise Center disabled — plan selection step removed from signup.
-// type PlanType = 'Free' | 'Pro' | 'Enterprise';
-//
-// interface PlanOption {
-//   id: PlanType;
-//   name: string;
-//   price: string;
-//   subtitle: string;
-//   badge?: string;
-//   isPopular?: boolean;
-//   features: string[];
-// }
-
-// Enterprise Center disabled — plan selection removed from signup.
-// const PLAN_OPTIONS: PlanOption[] = [ ... ];
-
-
 function SignUp() {
   const [searchParams] = useSearchParams();
-  const orgInviteToken = searchParams.get('invite');
-
-  const [step, setStep] = useState<1 | 2>(1);
+  const inviteToken = searchParams.get('inviteToken') || searchParams.get('invite');
 
   const [formData, setFormData] = useState({
     name: '',
     email: '',
     password: '',
     confirmPassword: '',
-    workspaceName: '',
-    // Enterprise Center disabled — plan selection removed from signup.
-    // plan: 'Pro' as PlanType,
     profileImageUrl: '',
     adminInviteToken: '',
-    orgInviteToken: orgInviteToken || '',
+    inviteToken: inviteToken || '',
   });
 
   const [showAdminPasscode, setShowAdminPasscode] = useState(false);
@@ -92,11 +63,11 @@ function SignUp() {
   const { updateUser } = useContext(UserContext);
 
   useEffect(() => {
-    if (orgInviteToken) {
-      setFormData((prev) => ({ ...prev, orgInviteToken }));
+    if (inviteToken) {
+      setFormData((prev) => ({ ...prev, inviteToken }));
       setInviteStatus('valid');
     }
-  }, [orgInviteToken]);
+  }, [inviteToken]);
 
   const passwordStrength = useMemo(() => {
     if (!formData.password) return null;
@@ -171,23 +142,9 @@ function SignUp() {
     return Object.keys(errors).length === 0;
   };
 
-  const handleNextStep = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!validateStep1()) return;
-
-    // Enterprise Center disabled — plan selection step removed.
-    // Previously: non-invited users went to step 2 (plan selection).
-    // Now all users go directly to final submit.
-    // if (orgInviteToken) {
-    //   void handleFinalSubmit();
-    // } else {
-    //   setStep(2);
-    // }
-    void handleFinalSubmit();
-  };
-
-  const handleFinalSubmit = async (e?: FormEvent) => {
-    if (e) e.preventDefault();
 
     setLoading(true);
     setError('');
@@ -196,36 +153,27 @@ function SignUp() {
         name: formData.name.trim(),
         email: formData.email.trim(),
         password: formData.password,
-        // Enterprise Center disabled — plan always defaults to Free on signup.
-        // plan: formData.plan === 'Free' ? 'Free' : undefined,
-        ...(formData.workspaceName.trim() && {
-          workspaceName: formData.workspaceName.trim(),
-        }),
         ...(formData.profileImageUrl.trim() && {
           profileImageUrl: formData.profileImageUrl.trim(),
         }),
         ...(formData.adminInviteToken.trim() && {
           adminInviteToken: formData.adminInviteToken.trim(),
         }),
-        ...(formData.orgInviteToken.trim() && { orgInviteToken: formData.orgInviteToken.trim() }),
+        ...(formData.inviteToken.trim() && {
+          inviteToken: formData.inviteToken.trim(),
+        }),
       };
 
       const response = await api.post(apiPaths.AUTH.signup, signupData);
-      const { user, token, activeOrgId } = response.data;
-      updateUser({ ...user, token, activeOrgId });
-      // Enterprise Center disabled — always go to dashboard after signup
-      // if (formData.plan === 'Pro' || formData.plan === 'Enterprise') {
-      //   navigate(
-      //     `/settings/enterprise?tab=billing&upgrade=${formData.plan}&cycle=monthly`
-      //   );
-      // } else {
+      const { user, token } = response.data;
+      updateUser({ ...user, token });
       navigate('/dashboard');
-      // }
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const apiErr = err as { response?: { data?: { message?: string } }; message?: string };
       const errorMessage =
-        err.response?.data?.message || err.message || 'An error occurred during registration';
+        apiErr.response?.data?.message || apiErr.message || 'An error occurred during registration';
       setError(errorMessage);
-      if (formData.orgInviteToken && errorMessage.toLowerCase().includes('invite')) {
+      if (formData.inviteToken && errorMessage.toLowerCase().includes('invite')) {
         setInviteStatus('invalid');
       }
       setFormData((prev) => ({ ...prev, password: '', confirmPassword: '' }));
@@ -241,37 +189,25 @@ function SignUp() {
         <div className="lg:col-span-5 space-y-4 hidden lg:block pr-2">
 
           <h1 className="text-3xl font-extrabold text-slate-800 tracking-tight leading-tight">
-            Launch Your Team’s <br />
+            Launch Your Personal <br />
             <span className="bg-gradient-to-r from-primary to-indigo-600 bg-clip-text text-transparent">
-              Workspace Today
+              Project Hub Today
             </span>
           </h1>
 
           <p className="text-slate-600 text-xs sm:text-sm leading-relaxed">
-            Create your organization workspace in seconds. Invite team members and scale projects with integrated AI intelligence.
+            Accept an invitation or initialize your workspace to coordinate projects, sprints, and team delivery.
           </p>
 
           <div className="space-y-3 pt-1">
-            <div className="bg-white rounded-xl p-3.5 flex items-start gap-3 border border-gray-200 shadow-card transition-all hover:border-primary/40">
-              <div className="p-2.5 rounded-lg bg-primary-light text-primary shrink-0">
-                <Building2 className="w-4 h-4" />
-              </div>
-              <div>
-                <h4 className="text-xs font-bold text-slate-800">Self-Service Workspace Setup</h4>
-                <p className="text-[11px] text-slate-600 mt-0.5">
-                  Instant organization setup. You automatically become the Workspace Admin with full billing and role management.
-                </p>
-              </div>
-            </div>
-
             <div className="bg-white rounded-xl p-3.5 flex items-start gap-3 border border-gray-200 shadow-card transition-all hover:border-emerald-200">
               <div className="p-2.5 rounded-lg bg-emerald-50 text-emerald-600 shrink-0">
                 <Zap className="w-4 h-4" />
               </div>
               <div>
-                <h4 className="text-xs font-bold text-slate-800">AI-Powered Task Management</h4>
+                <h4 className="text-xs font-bold text-slate-800">Structured PM Workflows</h4>
                 <p className="text-[11px] text-slate-600 mt-0.5">
-                  Smart automation, deadline tracking, and collaborative workflows designed to keep your team moving fast.
+                  Sprint execution, dependency tracking, automation rules, and real-time progress reporting built for managers.
                 </p>
               </div>
             </div>
@@ -281,9 +217,9 @@ function SignUp() {
                 <ShieldCheck className="w-4 h-4" />
               </div>
               <div>
-                <h4 className="text-xs font-bold text-slate-800">Enterprise Security & Compliance</h4>
+                <h4 className="text-xs font-bold text-slate-800">Focused Admin & Member Roles</h4>
                 <p className="text-[11px] text-slate-600 mt-0.5">
-                  SOC2 readiness, TOTP Two-Factor Auth, IP Allowlisting, and audit logs built for modern operations.
+                  Streamlined Admin and Member roles keep project governance clear and task execution focused.
                 </p>
               </div>
             </div>
@@ -293,54 +229,38 @@ function SignUp() {
         {/* Right Side Form Panel */}
         <div className="lg:col-span-7 max-w-xl mx-auto w-full">
           <div className="bg-white rounded-2xl p-5 sm:p-6 shadow-card border border-gray-200 relative overflow-hidden">
-            {/* Header & Stepper */}
+            {/* Header */}
             <div className="text-center mb-4">
               <h2 className="text-xl font-bold text-slate-800 tracking-tight">
-                {orgInviteToken ? 'Join Your Team Workspace' : 'Create Your Account & Workspace'}
+                {inviteToken ? 'Join the Workspace' : 'Create Your Account'}
               </h2>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                {orgInviteToken
-                  ? 'Complete your profile to accept invitation'
+                {inviteToken
+                  ? 'Complete your profile to accept your invitation'
                   : 'Fill in your details to get started'}
               </p>
-
-              {/* Progress Bar — Enterprise Center disabled (single-step signup) */}
-              {/* {!orgInviteToken && (
-                <div className="flex items-center justify-center gap-2 mt-3 max-w-xs mx-auto">
-                  <div
-                    className={`h-1.5 flex-1 rounded-full transition-all duration-300 ${
-                      step >= 1 ? 'bg-primary' : 'bg-slate-200'
-                    }`}
-                  />
-                  <div
-                    className={`h-1.5 flex-1 rounded-full transition-all duration-300 ${
-                      step === 2 ? 'bg-primary' : 'bg-slate-200'
-                    }`}
-                  />
-                </div>
-              )} */}
             </div>
 
             {/* Invite Token Banner */}
-            {orgInviteToken && inviteStatus === 'valid' && (
+            {inviteToken && inviteStatus === 'valid' && (
               <div className="mb-4 p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center gap-2.5 text-xs text-emerald-800">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                 <div>
-                  <span className="font-bold text-xs">Organization Invitation Active!</span>
+                  <span className="font-bold text-xs">Invitation Active!</span>
                   <span className="block text-emerald-700 text-[11px]">
-                    Complete details below to join your team workspace.
+                    Complete details below to activate your account.
                   </span>
                 </div>
               </div>
             )}
 
-            {orgInviteToken && inviteStatus === 'invalid' && (
+            {inviteToken && inviteStatus === 'invalid' && (
               <div className="mb-4 p-3 bg-rose-50 border border-rose-200 rounded-xl flex items-center gap-2.5 text-xs text-rose-800">
                 <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
                 <div>
                   <span className="font-bold text-xs">Invalid or Expired Invitation</span>
                   <span className="block text-rose-600 text-[11px]">
-                    Please ask your Organization Administrator for a new invitation link.
+                    Please ask an Admin for a new invitation link.
                   </span>
                 </div>
               </div>
@@ -353,9 +273,8 @@ function SignUp() {
               </div>
             )}
 
-            {/* STEP 1: Account & Workspace Details */}
-            {step === 1 && (
-              <form className="space-y-3" onSubmit={handleNextStep}>
+            {/* Account & Workspace Details */}
+            <form className="space-y-3" onSubmit={handleSubmit}>
                 {/* Full Name */}
                 <div>
                   <label
@@ -423,35 +342,6 @@ function SignUp() {
                     </p>
                   )}
                 </div>
-
-                {/* Workspace Name (Only for non-invited signup) */}
-                {!orgInviteToken && (
-                  <div>
-                    <label
-                      htmlFor="workspaceName"
-                      className="block text-[11px] font-semibold text-slate-700 uppercase tracking-wider mb-1"
-                    >
-                      Workspace / Organization Name
-                    </label>
-                    <div className="relative">
-                      <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
-                        <Building2 className="h-4 h-4 text-primary" />
-                      </div>
-                      <input
-                        id="workspaceName"
-                        name="workspaceName"
-                        type="text"
-                        value={formData.workspaceName}
-                        onChange={handleChange}
-                        className="w-full pl-9 pr-3 py-2.5 bg-white border border-gray-200 text-slate-800 rounded-lg text-xs transition-all focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
-                        placeholder="e.g. Acme Software Corp (Optional)"
-                      />
-                    </div>
-                    <p className="text-[10px] text-slate-400 mt-1">
-                      Default: "{formData.name ? `${formData.name}'s Workspace` : "Your Name's Workspace"}"
-                    </p>
-                  </div>
-                )}
 
                 {/* Password & Confirm Password in 2 Cols */}
                 <div className="grid sm:grid-cols-2 gap-3">
@@ -551,7 +441,7 @@ function SignUp() {
                 )}
 
                 {/* Optional System Admin Passcode Accordion */}
-                {!orgInviteToken && (
+                {!inviteToken && (
                   <div className="pt-1">
                     <button
                       type="button"
@@ -559,7 +449,7 @@ function SignUp() {
                       className="text-[11px] font-medium text-slate-500 hover:text-primary flex items-center gap-1 transition-colors"
                     >
                       <Key className="w-3 h-3 text-slate-400" />
-                      <span>Have a System Admin Secret Key? (Optional)</span>
+                      <span>Have an Admin Secret Passcode? (Optional)</span>
                       {showAdminPasscode ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                     </button>
 
@@ -569,7 +459,7 @@ function SignUp() {
                           htmlFor="adminInviteToken"
                           className="block text-[10px] font-semibold text-slate-600 uppercase tracking-wider"
                         >
-                          System Admin Passcode
+                          Admin Passcode
                         </label>
                         <input
                           id="adminInviteToken"
@@ -581,65 +471,36 @@ function SignUp() {
                           placeholder="e.g. ADMIN-SECRET-KEY-2026"
                         />
                         <p className="text-[10px] text-slate-500">
-                          Optional: Grants global system administrator role across all organizations.
+                          Optional: Registers your account with Admin access.
                         </p>
                       </div>
                     )}
                   </div>
                 )}
 
-                {/* Submit / Next Button */}
+                {/* Submit Button */}
                 <button
                   type="submit"
                   disabled={loading}
                   className="btn-primary w-full py-2.5 rounded-xl flex justify-center items-center gap-2 text-xs font-semibold shadow-md disabled:opacity-60 disabled:cursor-not-allowed mt-3"
                 >
-                  {orgInviteToken ? (
-                    loading ? (
-                      <>
-                        <LoadingSpinner size="sm" text="" className="text-white" />
-                        <span>Joining Workspace...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Check className="w-4 h-4" />
-                        <span>Complete Registration & Join Workspace</span>
-                      </>
-                    )
+                  {loading ? (
+                    <>
+                      <LoadingSpinner size="sm" text="" className="text-white" />
+                      <span>{inviteToken ? 'Joining Workspace...' : 'Creating Account...'}</span>
+                    </>
                   ) : (
                     <>
                       <Check className="w-4 h-4" />
-                      <span>Create Account &amp; Launch Workspace</span>
+                      <span>
+                        {inviteToken
+                          ? 'Complete Registration & Join'
+                          : 'Create Account'}
+                      </span>
                     </>
                   )}
                 </button>
               </form>
-            )}
-
-            {/* STEP 2: Subscription Plan Selection — Enterprise Center disabled */}
-            {/* {step === 2 && !orgInviteToken && (
-              <form onSubmit={handleFinalSubmit} className="space-y-4">
-                <div className="grid gap-3">
-                  {PLAN_OPTIONS.map((p) => {
-                    const isSelected = formData.plan === p.id;
-                    return (
-                      <div
-                        key={p.id}
-                        onClick={() => setFormData((prev) => ({ ...prev, plan: p.id }))}
-                        className={`cursor-pointer rounded-xl p-3.5 border transition-all relative ${
-                          isSelected
-                            ? 'border-primary bg-primary-light/20 ring-2 ring-primary/20 shadow-sm'
-                            : 'border-gray-200 hover:border-gray-300 bg-white'
-                        }`}
-                      >
-                        ... plan cards ...
-                      </div>
-                    );
-                  })}
-                </div>
-                ... back / submit buttons ...
-              </form>
-            )} */}
 
             {/* Footer */}
             <div className="mt-4 pt-3 border-t border-gray-200 text-center">

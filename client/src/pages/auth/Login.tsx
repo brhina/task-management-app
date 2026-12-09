@@ -1,12 +1,11 @@
 import { useState, useContext, type FormEvent, type ChangeEvent } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
-import { Mail, Lock, Eye, EyeOff, AlertCircle, LogIn, UserPlus, Shield } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Mail, Lock, Eye, EyeOff, AlertCircle, LogIn, Shield } from 'lucide-react';
 import PublicLayout from '../../components/layouts/PublicLayout';
 import { UserContext } from '../../context/UserContext';
-import api from '../../utils/axios';
+import api, { getApiErrorMessage } from '../../utils/axios';
 import { apiPaths } from '../../utils/apiPaths';
 import { validateEmail } from '../../utils/validation';
-import LoadingSpinner from '../../components/common/LoadingSpinner';
 
 interface FieldErrors {
   email?: string;
@@ -65,12 +64,11 @@ function Login() {
     setError('');
     try {
       const response = await api.post(apiPaths.AUTH.login, formData);
-      const { user, token, activeOrgId } = response.data;
-      updateUser({ ...user, token, activeOrgId });
+      const { user, token } = response.data;
+      updateUser({ ...user, token });
       navigate('/dashboard');
-    } catch (err: any) {
-      const errorMessage =
-        err.response?.data?.message || err.message || 'An error occurred during login';
+    } catch (err: unknown) {
+      const errorMessage = getApiErrorMessage(err, 'An error occurred during login');
       setError(errorMessage);
       setFormData((prev) => ({ ...prev, password: '' }));
     } finally {
@@ -78,63 +76,47 @@ function Login() {
     }
   };
 
-  // Enterprise Center disabled — SSO login
-  // const handleSSOLogin = async () => {
-  //   if (!formData.email || !validateEmail(formData.email)) {
-  //     setFieldErrors((prev) => ({ ...prev, email: 'Enter your work email to initiate Enterprise SSO' }));
-  //     return;
-  //   }
-  //   setLoading(true);
-  //   setError('');
-  //   try {
-  //     const res = await api.post('/api/sso/login/initiate', { email: formData.email });
-  //     if (res.data?.redirectUrl) {
-  //       window.location.href = res.data.redirectUrl;
-  //     }
-  //   } catch (err: any) {
-  //     setError(err.response?.data?.message || 'No active SSO integration found for this domain');
-  //   } finally {
-  //     setLoading(false);
-  //   }
-  // };
-
   return (
     <PublicLayout>
-      <div className="grid min-h-[calc(100vh-4rem)] lg:grid-cols-12 gap-6 items-center py-2 sm:py-4">
+      <div className="grid min-h-[calc(100vh-4rem)] lg:grid-cols-12 gap-6 lg:gap-10 items-center py-6 sm:py-8">
         {/* Left Side Branding & Hero Info */}
-        <div className="lg:col-span-6 space-y-3.5 hidden lg:block pr-4">
+        <div className="lg:col-span-6 space-y-4 hidden lg:block pr-4">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary-light border border-primary/20 text-primary text-xs font-semibold">
+            <Shield className="w-3.5 h-3.5" />
+            Workspace Portal
+          </div>
 
-          <h1 className="text-3xl font-extrabold text-slate-800 tracking-tight leading-tight">
+          <h1 className="text-3xl xl:text-4xl font-extrabold text-slate-800 tracking-tight leading-tight">
             Welcome back to your{' '}
             <span className="text-primary">
               Task Command Suite
             </span>
           </h1>
 
-          <p className="text-slate-600 text-xs sm:text-sm leading-relaxed">
-            Sign in to access your organization's projects, manage sprint lifecycles, and monitor real-time productivity analytics.
+          <p className="text-slate-600 text-sm leading-relaxed">
+            Sign in to access your projects, manage sprint lifecycles, and monitor real-time delivery analytics.
           </p>
 
-          <div className="grid grid-cols-1 gap-2.5 pt-1">
-            <div className="bg-white rounded-xl p-3 flex items-start gap-2.5 border border-gray-200 shadow-card">
+          <div className="grid grid-cols-1 gap-3 pt-1">
+            <div className="bg-white rounded-xl p-3.5 flex items-start gap-3 border border-gray-200 shadow-card">
               <div className="p-2 rounded-lg bg-primary-light text-primary shrink-0">
                 <Shield className="w-4 h-4" />
               </div>
               <div>
-                <h4 className="text-xs font-bold text-slate-800">Role-Based Access Enforcement</h4>
-                <p className="text-[11px] text-slate-600 mt-0.5">
-                  Granular permissions for Admins, Managers, and Members protect sensitive workflows.
+                <h4 className="text-xs font-bold text-slate-800">Focused Admin & Member Access</h4>
+                <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                  Clean Admin and Member roles keep project governance structured and execution workflows focused.
                 </p>
               </div>
             </div>
 
-            <div className="bg-white rounded-xl p-3 flex items-start gap-2.5 border border-gray-200 shadow-card">
+            <div className="bg-white rounded-xl p-3.5 flex items-start gap-3 border border-gray-200 shadow-card">
               <div className="p-2 rounded-lg bg-primary-light text-primary shrink-0">
                 <LogIn className="w-4 h-4" />
               </div>
               <div>
                 <h4 className="text-xs font-bold text-slate-800">Unified Navigation & Live Sync</h4>
-                <p className="text-[11px] text-slate-600 mt-0.5">
+                <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
                   Real-time updates across Gantt timelines, Kanban boards, and task execution threads.
                 </p>
               </div>
@@ -144,10 +126,10 @@ function Login() {
 
         {/* Right Side Login Form Card */}
         <div className="lg:col-span-6 max-w-md mx-auto w-full">
-          <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-card border border-gray-200 relative overflow-hidden">
-            <div className="text-center mb-3">
-              <h2 className="text-xl font-bold text-slate-800 tracking-tight">Sign In</h2>
-              <p className="text-[11px] text-slate-500 mt-0.5">Enter your credentials to access your account</p>
+          <div className="bg-white rounded-2xl p-5 sm:p-7 shadow-card border border-gray-200 relative overflow-hidden">
+            <div className="text-center mb-5">
+              <h2 className="text-xl sm:text-2xl font-bold text-slate-800 tracking-tight">Sign In</h2>
+              <p className="text-xs text-slate-500 mt-1">Enter your credentials to access your workspace</p>
             </div>
 
             <form className="space-y-3" onSubmit={handleSubmit}>
@@ -237,11 +219,11 @@ function Login() {
               <button
                 type="submit"
                 disabled={loading}
-                className="btn-primary w-full py-2.5 rounded-lg flex justify-center items-center gap-1.5 text-xs font-semibold disabled:opacity-60 disabled:cursor-not-allowed mt-1"
+                className="btn-primary w-full py-2.5 rounded-lg flex justify-center items-center gap-2 text-xs font-semibold shadow-sm disabled:opacity-60 disabled:cursor-not-allowed mt-1"
               >
                 {loading ? (
                   <>
-                    <LoadingSpinner size="sm" text="" className="text-white" />
+                    <span className="h-3.5 w-3.5 rounded-full border-2 border-white/30 border-t-white animate-spin" />
                     <span>Signing in...</span>
                   </>
                 ) : (
@@ -251,34 +233,7 @@ function Login() {
                   </>
                 )}
               </button>
-
-              {/* Enterprise Center disabled — SSO login
-              <button
-                type="button"
-                onClick={handleSSOLogin}
-                disabled={loading}
-                className="btn-secondary w-full py-2 rounded-lg flex justify-center items-center gap-1.5 text-xs font-semibold text-slate-700"
-              >
-                <Shield className="w-3.5 h-3.5 text-primary" />
-                <span>Sign in with Enterprise SSO</span>
-              </button>
-              */}
             </form>
-
-            {/* Signup disabled — self-service registration is turned off.
-            <div className="mt-4 pt-3 border-t border-gray-200 text-center">
-              <p className="text-[11px] text-slate-500 mb-2">
-                Need to register a new Administrator workspace?
-              </p>
-              <Link
-                to="/signup"
-                className="btn-secondary inline-flex items-center justify-center gap-1.5 w-full py-2 px-3 rounded-lg text-xs font-semibold"
-              >
-                <UserPlus className="w-3.5 h-3.5 text-primary" />
-                <span>Admin Workspace Setup</span>
-              </Link>
-            </div>
-            */}
           </div>
         </div>
       </div>
