@@ -5,12 +5,12 @@ import ErrorBoundary from './components/common/ErrorBoundary';
 import LoadingSpinner from './components/common/LoadingSpinner';
 
 import Login from './pages/auth/Login';
-// Signup disabled — self-service registration is turned off.
-// import SignUp from './pages/auth/SignUp';
+import SignUp from './pages/auth/SignUp';
 import Landing from './pages/public/Landing';
 import NotFound from './pages/public/NotFound';
 
 import Dashboard from './pages/dashboard/Dashboard';
+import FocusSchedule from './pages/schedule/FocusSchedule';
 
 import ManageTasks from './pages/tasks/ManageTasks';
 import EditTask from './pages/tasks/EditTask';
@@ -18,6 +18,7 @@ import ViewTaskDetails from './pages/tasks/ViewTaskDetails';
 import TaskTemplates from './pages/tasks/TaskTemplates';
 
 import Projects from './pages/projects/Projects';
+import ProjectDetail from './pages/projects/ProjectDetail';
 import EditProject from './pages/projects/EditProject';
 import ProjectGantt from './pages/projects/ProjectGantt';
 import ProjectSprints from './pages/projects/ProjectSprints';
@@ -32,30 +33,24 @@ import ProfileUpdate from './pages/users/ProfileUpdate';
 import MemberPerformanceDashboard from './pages/users/MemberPerformanceDashboard';
 
 import WorkOS from './pages/settings/WorkOS';
-import RolesPermissions from './pages/settings/RolesPermissions';
 import NotificationSettings from './pages/settings/NotificationSettings';
-// Enterprise Center disabled
-// import EnterpriseSettings from './pages/settings/EnterpriseSettings';
 
 import Reports from './pages/reports/Reports';
-import Teams from './pages/teams/Teams';
 import TeamPerformanceDashboard from './pages/teams/TeamPerformanceDashboard';
 
 import AuthLayout from './components/layouts/AuthLayout';
 import UserProvider from './context/UserContext';
 import { SocketProvider } from './context/SocketContext';
 import type { User } from './types';
-import { ADMIN_SUITE_ROLES, SYSTEM_ROLES } from './constants/permissions';
 
 interface PrivateRouteProps {
   children: React.ReactNode;
-  allowedRoles?: string[];
+  adminOnly?: boolean;
 }
 
-const PrivateRoute = ({ children, allowedRoles = [] }: PrivateRouteProps) => {
-  const { user, loading, getEffectiveRole, canAccessAdminSuite } = useContext(UserContext);
+const PrivateRoute = ({ children, adminOnly = false }: PrivateRouteProps) => {
+  const { user, loading, isAdmin } = useContext(UserContext);
   const location = useLocation();
-  const effectiveRole = getEffectiveRole();
 
   if (loading) {
     return (
@@ -69,11 +64,8 @@ const PrivateRoute = ({ children, allowedRoles = [] }: PrivateRouteProps) => {
     return <Navigate to="/login" replace state={{ from: location }} />;
   }
 
-  if (allowedRoles.length > 0 && (!effectiveRole || !allowedRoles.includes(effectiveRole))) {
-    const adminGate = allowedRoles.some((r) => ADMIN_SUITE_ROLES.includes(r as any));
-    if (!(adminGate && canAccessAdminSuite())) {
-      return <Navigate to="/dashboard" replace />;
-    }
+  if (adminOnly && !isAdmin) {
+    return <Navigate to="/dashboard" replace />;
   }
 
   return <>{children}</>;
@@ -81,18 +73,15 @@ const PrivateRoute = ({ children, allowedRoles = [] }: PrivateRouteProps) => {
 
 interface RouteWrapperProps {
   children: React.ReactNode;
+  adminOnly?: boolean;
 }
 
 const AdminRouteWrapper = ({ children }: RouteWrapperProps) => {
-  return (
-    <PrivateRoute allowedRoles={[...ADMIN_SUITE_ROLES, 'Custom']}>{children}</PrivateRoute>
-  );
+  return <PrivateRoute adminOnly>{children}</PrivateRoute>;
 };
 
-const UserRouteWrapper = ({ children }: RouteWrapperProps) => {
-  return (
-    <PrivateRoute allowedRoles={[...SYSTEM_ROLES, 'Custom']}>{children}</PrivateRoute>
-  );
+const UserRouteWrapper = ({ children, adminOnly = false }: RouteWrapperProps) => {
+  return <PrivateRoute adminOnly={adminOnly}>{children}</PrivateRoute>;
 };
 
 const userEqual = (prevProps: { user: User | null }, nextProps: { user: User | null }) => {
@@ -119,13 +108,17 @@ const LoginRoute = React.memo(({ user }: RouteComponentProps) => {
   return <Login />;
 }, userEqual);
 
-const SignUpRoute = React.memo(({ user }: RouteComponentProps) => {
+const InviteSignUpRoute = ({ user }: RouteComponentProps) => {
+  const location = useLocation();
+  const hasInvite = new URLSearchParams(location.search).has('invite');
   if (user) {
     return <Navigate to="/dashboard" replace />;
   }
-  // Signup is disabled; redirect to login
-  return <Navigate to="/login" replace />;
-}, userEqual);
+  if (!hasInvite) {
+    return <Navigate to="/login" replace />;
+  }
+  return <SignUp />;
+};
 
 const HomeRoute = React.memo(({ user }: RouteComponentProps) => {
   if (user) {
@@ -149,17 +142,25 @@ function App() {
       <Routes>
         <Route path="/" element={<HomeRoute user={user} />} />
         <Route path="/login" element={<LoginRoute user={user} />} />
-        {/* Signup disabled — self-service registration is turned off.
-        <Route path="/signup" element={<SignUpRoute user={user} />} />
-        */}
+        <Route path="/signup" element={<InviteSignUpRoute user={user} />} />
 
-        {/* Dashboard - accessible by all authenticated users */}
+        {/* Dashboard & Focus Cockpit */}
         <Route
           path="/dashboard"
           element={
             <UserRouteWrapper>
               <AuthLayout>
                 <Dashboard />
+              </AuthLayout>
+            </UserRouteWrapper>
+          }
+        />
+        <Route
+          path="/schedule"
+          element={
+            <UserRouteWrapper>
+              <AuthLayout>
+                <FocusSchedule />
               </AuthLayout>
             </UserRouteWrapper>
           }
@@ -179,11 +180,7 @@ function App() {
         <Route
           path="/tasks/create"
           element={
-            <AdminRouteWrapper>
-              <AuthLayout>
-                <ManageTasks />
-              </AuthLayout>
-            </AdminRouteWrapper>
+            <Navigate to="/tasks?new=1" replace />
           }
         />
         <Route
@@ -199,11 +196,11 @@ function App() {
         <Route
           path="/tasks/:id/edit"
           element={
-            <AdminRouteWrapper>
+            <UserRouteWrapper>
               <AuthLayout>
                 <EditTask />
               </AuthLayout>
-            </AdminRouteWrapper>
+            </UserRouteWrapper>
           }
         />
         <Route
@@ -229,6 +226,16 @@ function App() {
           }
         />
         <Route
+          path="/projects/:id"
+          element={
+            <UserRouteWrapper>
+              <AuthLayout>
+                <ProjectDetail />
+              </AuthLayout>
+            </UserRouteWrapper>
+          }
+        />
+        <Route
           path="/projects/:id/edit"
           element={
             <AdminRouteWrapper>
@@ -241,31 +248,31 @@ function App() {
         <Route
           path="/projects/:id/gantt"
           element={
-            <AdminRouteWrapper>
+            <UserRouteWrapper>
               <AuthLayout>
                 <ProjectGantt />
               </AuthLayout>
-            </AdminRouteWrapper>
+            </UserRouteWrapper>
           }
         />
         <Route
           path="/projects/:id/sprints"
           element={
-            <AdminRouteWrapper>
+            <UserRouteWrapper>
               <AuthLayout>
                 <ProjectSprints />
               </AuthLayout>
-            </AdminRouteWrapper>
+            </UserRouteWrapper>
           }
         />
         <Route
           path="/sprints/:id/board"
           element={
-            <AdminRouteWrapper>
+            <UserRouteWrapper>
               <AuthLayout>
                 <SprintBoard />
               </AuthLayout>
-            </AdminRouteWrapper>
+            </UserRouteWrapper>
           }
         />
 
@@ -273,31 +280,27 @@ function App() {
         <Route
           path="/goals"
           element={
-            <AdminRouteWrapper>
+            <UserRouteWrapper>
               <AuthLayout>
                 <Goals />
               </AuthLayout>
-            </AdminRouteWrapper>
+            </UserRouteWrapper>
           }
         />
         <Route
           path="/goals/create"
           element={
-            <AdminRouteWrapper>
-              <AuthLayout>
-                <Goals />
-              </AuthLayout>
-            </AdminRouteWrapper>
+            <Navigate to="/goals" replace />
           }
         />
         <Route
           path="/goals/:id"
           element={
-            <AdminRouteWrapper>
+            <UserRouteWrapper>
               <AuthLayout>
                 <GoalDetails />
               </AuthLayout>
-            </AdminRouteWrapper>
+            </UserRouteWrapper>
           }
         />
         <Route
@@ -372,16 +375,6 @@ function App() {
             </UserRouteWrapper>
           }
         />
-        <Route
-          path="/settings/roles"
-          element={
-            <AdminRouteWrapper>
-              <AuthLayout>
-                <RolesPermissions />
-              </AuthLayout>
-            </AdminRouteWrapper>
-          }
-        />
 
         <Route
           path="/settings/notifications"
@@ -393,18 +386,6 @@ function App() {
             </UserRouteWrapper>
           }
         />
-        {/* Enterprise Center disabled
-        <Route
-          path="/settings/enterprise"
-          element={
-            <AdminRouteWrapper>
-              <AuthLayout>
-                <EnterpriseSettings />
-              </AuthLayout>
-            </AdminRouteWrapper>
-          }
-        />
-        */}
 
         {/* Other admin pages */}
         <Route
