@@ -4,7 +4,7 @@ import NotificationPreference, {
 } from "../models/NotificationPreference.js";
 import User from "../models/User.js";
 import { emailTemplate, sendEmail } from "./emailService.js";
-import { emitToUser, emitToOrg } from "./socketService.js";
+import { emitToUser, emitToAll } from "./socketService.js";
 
 const CLIENT_URL = process.env.CLIENT_URL || "http://localhost:5173";
 
@@ -45,7 +45,6 @@ function prefKeyForType(
 }
 
 export async function notifyUser(params: {
-  orgId: string;
   userId: string;
   type: NotificationType;
   title: string;
@@ -68,7 +67,6 @@ export async function notifyUser(params: {
     let notification = null;
     if (channelAllows(channel, "in_app")) {
       notification = await Notification.create({
-        orgId: params.orgId,
         userId: params.userId,
         type: params.type,
         title: params.title,
@@ -122,8 +120,7 @@ export async function notifyMany(
 }
 
 export function broadcastTaskUpdate(
-  orgId: string,
   payload: { taskId: string; action: string; task?: unknown },
 ): void {
-  emitToOrg(orgId, "task_updated", payload);
+  emitToAll("task_updated", payload);
 }

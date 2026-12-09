@@ -2,7 +2,6 @@ import mongoose from "mongoose";
 import TaskActivity from "../models/TaskActivity.js";
 
 export async function logTaskActivity(params: {
-  orgId: string | mongoose.Types.ObjectId;
   taskId: string | mongoose.Types.ObjectId;
   actorId: string | mongoose.Types.ObjectId;
   action: string;
@@ -13,7 +12,6 @@ export async function logTaskActivity(params: {
 }): Promise<void> {
   try {
     await TaskActivity.create({
-      orgId: params.orgId,
       taskId: params.taskId,
       actorId: params.actorId,
       action: params.action,

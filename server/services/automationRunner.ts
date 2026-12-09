@@ -3,8 +3,11 @@ import AutomationRule, {
   type AutomationTrigger,
 } from "../models/AutomationRule.js";
 import Task from "../models/Task.js";
-import { buildOrgWorkosSummary } from "./workosSummary.js";
+import User from "../models/User.js";
+import { buildWorkosSummary } from "./workosSummary.js";
 import InsightSnapshot from "../models/InsightSnapshot.js";
+import { notifyMany } from "./notificationService.js";
+import { extractIdList } from "../utils/accessControl.js";
 
 function matchesConditions(rule: any, task: any): boolean {
   const c = rule.conditions || {};
@@ -20,7 +23,6 @@ function matchesConditions(rule: any, task: any): boolean {
 }
 
 async function runActions(params: {
-  orgId: mongoose.Types.ObjectId;
   trigger: AutomationTrigger;
   task?: any;
   rule: any;
@@ -28,14 +30,58 @@ async function runActions(params: {
   for (const action of params.rule.actions || []) {
     const type = action.type;
     if (type === "notify") {
-      // Placeholder: enterprise integrations can be added later (email/slack/webhook).
-      console.log("[Automation notify]", {
-        orgId: String(params.orgId),
-        trigger: params.trigger,
-        rule: params.rule.name,
-        message: action.message,
-        taskId: params.task?._id ? String(params.task._id) : undefined,
-      });
+      const targetIds = new Set<string>();
+      if (action.userId) {
+        targetIds.add(String(action.userId));
+      } else if (params.task) {
+        for (const id of extractIdList(params.task.assignedTo)) {
+          targetIds.add(id);
+        }
+        if (params.task.createdBy) {
+          targetIds.add(String(params.task.createdBy));
+        }
+      }
+      if (targetIds.size === 0) {
+        const admins = await User.find({ role: "Admin" })
+          .select("_id")
+          .lean();
+        for (const u of admins) targetIds.add(String(u._id));
+      }
+      if (targetIds.size > 0) {
+        const msgTemplate = String(
+          action.message || `Automation "${params.rule.name}" triggered`,
+        );
+        const message = params.task?.title
+          ? msgTemplate.replace(/\{\{title\}\}/g, params.task.title)
+          : msgTemplate;
+        await notifyMany([...targetIds], {
+          type: "automation_alert",
+          title: params.rule.name,
+          message,
+          link: params.task?._id ? `/tasks/${params.task._id}` : "/settings/workos",
+          meta: {
+            ruleId: String(params.rule._id),
+            trigger: params.trigger,
+            ...(params.task?._id ? { taskId: String(params.task._id) } : {}),
+          },
+        });
+      }
+      continue;
+    }
+
+    if (type === "set_priority" && params.task?._id && action.priority) {
+      await Task.updateOne(
+        { _id: params.task._id },
+        { priority: action.priority },
+      );
+      continue;
+    }
+
+    if (type === "add_tag" && params.task?._id && action.tag) {
+      await Task.updateOne(
+        { _id: params.task._id },
+        { $addToSet: { tags: String(action.tag).trim() } },
+      );
       continue;
     }
 
@@ -52,7 +98,6 @@ async function runActions(params: {
       const assignedTo = action.assignedTo || params.task.assignedTo;
 
       await Task.create({
-        orgId: params.orgId,
         title,
         description,
         priority: action.priority || "Medium",
@@ -74,12 +119,11 @@ async function runActions(params: {
       continue;
     }
 
-    if (type === "generate_org_snapshot") {
-      const payload = await buildOrgWorkosSummary({ orgId: params.orgId });
+    if (type === "generate_org_snapshot" || type === "generate_snapshot") {
+      const payload = await buildWorkosSummary({ scopeType: "All" });
       await InsightSnapshot.create({
-        orgId: params.orgId,
-        scopeType: "Org",
-        scopeId: params.orgId,
+        scopeType: "All",
+        scopeId: null,
         computedAt: new Date(),
         payload,
       });
@@ -89,19 +133,16 @@ async function runActions(params: {
 }
 
 export async function runAutomations(params: {
-  orgId: mongoose.Types.ObjectId;
   trigger: AutomationTrigger;
   task?: any;
 }): Promise<void> {
   const rules = await AutomationRule.find({
-    orgId: params.orgId,
     enabled: true,
     trigger: params.trigger,
   }).sort({ createdAt: 1 });
   for (const rule of rules) {
     if (params.task && !matchesConditions(rule, params.task)) continue;
     await runActions({
-      orgId: params.orgId,
       trigger: params.trigger,
       task: params.task,
       rule,

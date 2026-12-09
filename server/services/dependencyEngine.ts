@@ -8,7 +8,7 @@ export interface DependencyAnalysis {
   cycles: NodeId[][];
   blockedTaskIds: NodeId[];
   criticalPath: NodeId[];
-  bottlenecks: Array<{ taskId: NodeId; blockedDependents: number }>;
+  bottlenecks: Array<{ taskId: NodeId; title?: string; blockedDependents: number }>;
 }
 
 export function buildAdjacency(
@@ -80,21 +80,21 @@ export function topoSort(adj: Map<NodeId, NodeId[]>): NodeId[] {
   return out;
 }
 
-export async function analyzeDependencies(params: {
-  orgId: mongoose.Types.ObjectId;
+export async function analyzeDependencies(params?: {
+  taskQuery?: Record<string, unknown>;
 }): Promise<DependencyAnalysis> {
   const [deps, tasks] = await Promise.all([
-    Dependency.find({ orgId: params.orgId, status: "Active" }).select(
-      "fromTaskId toTaskId type",
-    ),
-    Task.find({ orgId: params.orgId }).select("_id status effortHours"),
+    Dependency.find({ status: "Active" }).select("fromTaskId toTaskId type"),
+    Task.find(params?.taskQuery || {}).select("_id title status effortHours"),
   ]);
 
   const taskStatus = new Map<NodeId, string>();
+  const taskTitle = new Map<NodeId, string>();
   const effort = new Map<NodeId, number>();
   for (const t of tasks) {
     const id = String(t._id);
     taskStatus.set(id, t.status);
+    taskTitle.set(id, String((t as { title?: string }).title || id));
     effort.set(id, Number(t.effortHours ?? 1));
   }
 
@@ -132,7 +132,11 @@ export async function analyzeDependencies(params: {
   }
 
   const bottlenecks = Array.from(blockedDependentsCount.entries())
-    .map(([taskId, blockedDependents]) => ({ taskId, blockedDependents }))
+    .map(([taskId, blockedDependents]) => ({
+      taskId,
+      title: taskTitle.get(taskId) || taskId,
+      blockedDependents,
+    }))
     .sort((a, b) => b.blockedDependents - a.blockedDependents)
     .slice(0, 10);
 

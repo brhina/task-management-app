@@ -39,10 +39,10 @@ export function strategicAlignmentPoints(goalCount?: number): number {
 }
 
 export function delayTolerancePenalty(
-  priority: "Low" | "Medium" | "High",
+  priority: "Low" | "Medium" | "High" | "Critical",
 ): number {
   // Higher priority means less tolerance to delay.
-  if (priority === "High") return 0;
+  if (priority === "Critical" || priority === "High") return 0;
   if (priority === "Medium") return 4;
   return 8;
 }
