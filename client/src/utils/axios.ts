@@ -16,10 +16,6 @@ api.interceptors.request.use(
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
-    const activeOrgId = localStorage.getItem('activeOrgId');
-    if (activeOrgId) {
-      (config.headers as any)['X-Org-Id'] = activeOrgId;
-    }
     return config;
   },
   (error) => {
@@ -54,5 +50,16 @@ api.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+
+export function getApiErrorMessage(err: unknown, fallback = 'An unexpected error occurred'): string {
+  if (axios.isAxiosError(err)) {
+    const data = err.response?.data as { message?: string; error?: string } | undefined;
+    if (data?.message) return data.message;
+    if (data?.error) return data.error;
+    if (err.message) return err.message;
+  }
+  if (err instanceof Error && err.message) return err.message;
+  return fallback;
+}
 
 export default api;

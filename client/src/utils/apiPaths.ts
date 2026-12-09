@@ -19,6 +19,11 @@ export const apiPaths = {
   },
   USERS: {
     GET_ALL_USERS: '/api/users',
+    CREATE_USER: '/api/users',
+    UPDATE_ROLE: '/api/users/:id/role',
+    INVITE: '/api/users/invite',
+    INVITES: '/api/users/invites',
+    REVOKE_INVITE: '/api/users/invites/:id',
     GET_USER_BY_ID: '/api/users/:id',
     PERFORMANCE: '/api/users/:id/performance',
     DELETE_USER: '/api/users/:id',
@@ -29,6 +34,7 @@ export const apiPaths = {
     GET_ALL_TASKS: '/api/tasks',
     GET_TASK_BY_ID: '/api/tasks/:id',
     CREATE_TASK: '/api/tasks',
+    BULK: '/api/tasks/bulk',
     UPDATE_TASK: '/api/tasks/:id',
     DELETE_TASK: '/api/tasks/:id',
     UPDATE_TASK_STATUS: '/api/tasks/:id/status',
@@ -108,9 +114,7 @@ export const apiPaths = {
     DELETE: '/api/dependencies/:id',
   },
   WORKOS: {
-    ORG_SUMMARY: '/api/workos/orgs/:id/summary',
-    PROJECT_SUMMARY: '/api/workos/projects/:id/summary',
-    USER_SUMMARY: '/api/workos/users/:id/summary',
+    SUMMARY: '/api/workos/summary',
     SCOPES: '/api/workos/scopes',
     EXECUTE_ACTION: '/api/workos/actions/execute',
   },
@@ -123,7 +127,6 @@ export const apiPaths = {
   },
   REPORTS: {
     SUMMARY: '/api/reports/summary',
-    ANALYTICS: '/api/reports/analytics',
     TRENDS: '/api/reports/trends',
     TEAM_PERFORMANCE: '/api/reports/team-performance',
     SPRINT_VELOCITY: '/api/reports/sprint-velocity',
@@ -139,24 +142,6 @@ export const apiPaths = {
   UPLOADS: {
     UPLOAD_IMAGE: '/api/auth/upload-image',
   },
-  ORG_MEMBERSHIP: {
-    MY_ORGS: '/api/org-membership/my-orgs',
-    LEAVE_ORG: '/api/org-membership/:orgId/leave',
-    INVITE: '/api/org-membership/:orgId/invite',
-    JOIN: '/api/org-membership/join',
-    GET_MEMBERS: '/api/org-membership/:orgId/members',
-    UPDATE_ROLE: '/api/org-membership/:orgId/members/:memberId/role',
-    REMOVE_MEMBER: '/api/org-membership/:orgId/members/:memberId',
-  },
-  ORGS: {
-    CREATE: '/api/orgs',
-    TEMPLATES: '/api/orgs/templates',
-    GET_BY_ID: '/api/orgs/:orgId',
-    UPDATE: '/api/orgs/:orgId',
-    DELETE: '/api/orgs/:orgId',
-    ADD_MEMBER: '/api/orgs/:orgId/add-member',
-    CHECK_USER: '/api/orgs/check-user/:email',
-  },
   TEAMS: {
     LIST: '/api/teams',
     GET: '/api/teams/:id',
@@ -164,18 +149,6 @@ export const apiPaths = {
     CREATE: '/api/teams',
     UPDATE: '/api/teams/:id',
     DELETE: '/api/teams/:id',
-  },
-  ROLES: {
-    CATALOG: '/api/roles/catalog',
-    ME: '/api/roles/me',
-    LIST: '/api/roles',
-    CREATE: '/api/roles',
-    UPDATE: '/api/roles/:id',
-    DELETE: '/api/roles/:id',
-  },
-  AUDIT: {
-    LIST: '/api/audit-logs',
-    EXPORT: '/api/audit-logs/export',
   },
   NOTIFICATIONS: {
     LIST: '/api/notifications',

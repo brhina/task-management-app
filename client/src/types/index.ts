@@ -4,31 +4,13 @@ export type TaskPriority = 'Low' | 'Medium' | 'High' | 'Critical';
 
 export type TaskStatus = 'Pending' | 'In Progress' | 'In Review' | 'Completed';
 
-export type OrgRole = 'Owner' | 'OrgAdmin' | 'Manager' | 'OrgMember' | 'Viewer' | 'Custom';
-
-export interface OrgMembership {
-  _id: string;
-  name: string;
-  slug: string;
-  plan?: string;
-  billingCycle?: string;
-  membershipId: string;
-  role: OrgRole;
-  customRoleId?: string | null;
-  customRoleName?: string | null;
-  capacityHoursPerWeek?: number;
-  joinedAt?: string;
-  orgId?: string;
-}
-
 export interface User {
   _id: string;
   name: string;
   email: string;
   role: UserRole;
   profileImageUrl?: string;
-  activeOrgId?: string;
-  orgs?: OrgMembership[];
+  weeklyCapacityHours?: number;
   createdAt?: string;
   updatedAt?: string;
   pendingTasks?: number;
@@ -72,8 +54,12 @@ export interface Task {
   startDate?: string;
   assignedTo?: User | string | null;
   createdBy: string;
-  projectId?: string | { _id: string; name?: string };
-  goalIds?: string[];
+  projectId?:
+    | string
+    | { _id: string; name?: string; status?: ProjectStatus; targetDate?: string }
+    | null;
+  teamId?: string | { _id: string; name?: string } | null;
+  goalIds?: (string | { _id: string; title?: string; status?: string })[];
   tags?: string[];
   category?: string;
   impactScore?: number;
@@ -83,10 +69,19 @@ export interface Task {
   attachments: (string | TaskAttachment)[];
   todoCheckList: TodoItem[];
   progress: number;
-  parentTaskId?: string | { _id?: string; title?: string; status?: string; priority?: string } | null;
+  parentTaskId?:
+    | string
+    | { _id?: string; title?: string; status?: string; priority?: string; projectId?: string }
+    | null;
   sortOrder?: number;
-  sprintId?: string;
+  sprintId?:
+    | string
+    | { _id: string; name?: string; status?: string; startDate?: string; endDate?: string }
+    | null;
   recurrence?: TaskRecurrence | null;
+  subtasks?: Task[];
+  subtaskCount?: number;
+  completedSubtaskCount?: number;
   completedCount?: number;
   totalCount?: number;
   createdAt: string;
@@ -193,6 +188,7 @@ export interface DashboardData {
     inReviewTasks: number;
     completedTasks: number;
     overdueTasks: number;
+    dueTodayTasks?: number;
   };
   charts: {
     taskDistribution: {
@@ -231,9 +227,7 @@ export interface SignUpFormData {
   confirmPassword: string;
   profileImageUrl?: string;
   adminInviteToken?: string;
-  orgInviteToken?: string;
-  workspaceName?: string;
-  plan?: 'Free' | 'Pro' | 'Enterprise';
+  inviteToken?: string;
 }
 
 export interface TaskFormData {
@@ -288,18 +282,10 @@ export interface OrgBranding {
 export interface UserContextType {
   user: User | null;
   loading: boolean;
-  activeOrgBranding?: OrgBranding | null;
-  activePlan?: string | null;
-  currency?: string;
-  updateUser: (
-    userData: User & { token?: string; activeOrgId?: string; orgs?: OrgMembership[] }
-  ) => void;
+  isAdmin: boolean;
+  isMember: boolean;
+  updateUser: (userData: User & { token?: string }) => void;
   clearUser: () => void;
-  getEffectiveRole: () => OrgRole | null;
-  permissions: string[];
-  hasPermission: (permission: string) => boolean;
-  canAccessAdminSuite: () => boolean;
-  refreshOrgDetails: () => Promise<void>;
 }
 
 export type ProjectStatus = 'Planned' | 'Active' | 'Paused' | 'Completed' | 'Archived';
@@ -310,6 +296,7 @@ export interface ProjectMetrics {
   inProgressTasks: number;
   overdueTasks: number;
   progressPercent: number;
+  subtaskCount?: number;
   activeSprints: number;
   totalMilestones: number;
   completedMilestones: number;
@@ -317,14 +304,16 @@ export interface ProjectMetrics {
 
 export interface Project {
   _id: string;
-  orgId: string;
   name: string;
   description?: string;
   ownerId: string | User;
+  teamId?: string | { _id: string; name: string } | null;
   status: ProjectStatus;
   startDate?: string;
   targetDate?: string;
   metrics?: ProjectMetrics;
+  tasks?: Task[];
+  linkedGoals?: Goal[];
   createdAt: string;
   updatedAt: string;
 }
@@ -343,7 +332,6 @@ export type GoalPriority = 'Low' | 'Medium' | 'High' | 'Critical';
 
 export interface Goal {
   _id: string;
-  orgId: string;
   title: string;
   objective?: string;
   metric?: string;
