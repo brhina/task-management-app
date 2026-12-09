@@ -1,5 +1,5 @@
 import express from "express";
-import protect, { requirePermission } from "../middleware/authMiddleware.js";
+import protect, { adminOnly } from "../middleware/authMiddleware.js";
 import {
   exportTasksReport,
   exportUsersReport,
@@ -15,74 +15,22 @@ import {
   getCumulativeFlow,
   getProjectHealth,
   getWorkloadHeatmap,
-  getAnalyticsDashboard,
 } from "../controllers/analyticsControllers.js";
 
 const router = express.Router();
 
-router.get("/summary", protect, requirePermission("report:view"), getReportSummary);
-router.get(
-  "/analytics",
-  protect,
-  requirePermission("report:view"),
-  getAnalyticsDashboard,
-);
-router.get("/trends", protect, requirePermission("report:view"), getTrends);
-router.get(
-  "/team-performance",
-  protect,
-  requirePermission("report:view"),
-  getTeamPerformance,
-);
-router.get(
-  "/sprint-velocity",
-  protect,
-  requirePermission("report:view"),
-  getSprintVelocityReport,
-);
-router.get("/burndown", protect, requirePermission("report:view"), getBurndown);
-router.get(
-  "/cumulative-flow",
-  protect,
-  requirePermission("report:view"),
-  getCumulativeFlow,
-);
-router.get(
-  "/project-health",
-  protect,
-  requirePermission("report:view"),
-  getProjectHealth,
-);
-router.get(
-  "/workload-heatmap",
-  protect,
-  requirePermission("report:view"),
-  getWorkloadHeatmap,
-);
+router.get("/summary", protect, adminOnly, getReportSummary);
+router.get("/trends", protect, adminOnly, getTrends);
+router.get("/team-performance", protect, adminOnly, getTeamPerformance);
+router.get("/sprint-velocity", protect, adminOnly, getSprintVelocityReport);
+router.get("/burndown", protect, adminOnly, getBurndown);
+router.get("/cumulative-flow", protect, adminOnly, getCumulativeFlow);
+router.get("/project-health", protect, adminOnly, getProjectHealth);
+router.get("/workload-heatmap", protect, adminOnly, getWorkloadHeatmap);
 
-router.get(
-  "/export-tasks",
-  protect,
-  requirePermission("report:export"),
-  exportTasksReport,
-);
-router.get(
-  "/export-users",
-  protect,
-  requirePermission("report:export"),
-  exportUsersReport,
-);
-router.get(
-  "/export-projects",
-  protect,
-  requirePermission("report:export"),
-  exportProjectsReport,
-);
-router.get(
-  "/export-goals",
-  protect,
-  requirePermission("report:export"),
-  exportGoalsReport,
-);
+router.get("/export-tasks", protect, adminOnly, exportTasksReport);
+router.get("/export-users", protect, adminOnly, exportUsersReport);
+router.get("/export-projects", protect, adminOnly, exportProjectsReport);
+router.get("/export-goals", protect, adminOnly, exportGoalsReport);
 
 export default router;

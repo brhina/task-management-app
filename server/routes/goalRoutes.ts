@@ -1,5 +1,5 @@
 import express from "express";
-import protect, { orgAdminOnly } from "../middleware/authMiddleware.js";
+import protect, { adminOnly } from "../middleware/authMiddleware.js";
 import {
   listGoals,
   getGoalById,
@@ -17,16 +17,10 @@ const router = express.Router();
 router.get("/", protect, listGoals);
 router.get("/:id/okr-tree", protect, getOkrTree);
 router.get("/:id", protect, getGoalById);
-router.post("/", protect, orgAdminOnly, validate(createGoalSchema), createGoal);
-router.put("/:id", protect, orgAdminOnly, updateGoal);
-router.delete("/:id", protect, orgAdminOnly, deleteGoal);
-
-router.post("/:id/link-project", protect, orgAdminOnly, linkGoalToProject);
-router.post(
-  "/:id/unlink-project",
-  protect,
-  orgAdminOnly,
-  unlinkGoalFromProject,
-);
+router.post("/", protect, adminOnly, validate(createGoalSchema), createGoal);
+router.put("/:id", protect, adminOnly, updateGoal);
+router.delete("/:id", protect, adminOnly, deleteGoal);
+router.post("/:id/link-project", protect, adminOnly, linkGoalToProject);
+router.post("/:id/unlink-project", protect, adminOnly, unlinkGoalFromProject);
 
 export default router;

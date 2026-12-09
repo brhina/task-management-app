@@ -1,5 +1,5 @@
 import express from "express";
-import protect, { orgAdminOnly } from "../middleware/authMiddleware.js";
+import protect, { adminOnly } from "../middleware/authMiddleware.js";
 import {
   listDependencies,
   createDependency,
@@ -12,13 +12,7 @@ const router = express.Router();
 
 router.get("/", protect, listDependencies);
 router.get("/analysis", protect, getDependencyAnalysis);
-router.post(
-  "/",
-  protect,
-  orgAdminOnly,
-  validate(createDependencySchema),
-  createDependency,
-);
-router.delete("/:id", protect, orgAdminOnly, deleteDependency);
+router.post("/", protect, adminOnly, validate(createDependencySchema), createDependency);
+router.delete("/:id", protect, adminOnly, deleteDependency);
 
 export default router;

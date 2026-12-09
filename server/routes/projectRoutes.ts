@@ -1,5 +1,5 @@
 import express from "express";
-import protect, { orgAdminOnly } from "../middleware/authMiddleware.js";
+import protect, { adminOnly } from "../middleware/authMiddleware.js";
 import {
   listProjects,
   getProjectById,
@@ -19,8 +19,8 @@ const router = express.Router();
 router.get("/", protect, listProjects);
 router.get("/:id/gantt", protect, getProjectGantt);
 router.get("/:id", protect, getProjectById);
-router.post("/", protect, orgAdminOnly, validate(createProjectSchema), createProject);
-router.put("/:id", protect, orgAdminOnly, validate(updateProjectSchema), updateProject);
-router.delete("/:id", protect, orgAdminOnly, deleteProject);
+router.post("/", protect, adminOnly, validate(createProjectSchema), createProject);
+router.put("/:id", protect, adminOnly, validate(updateProjectSchema), updateProject);
+router.delete("/:id", protect, adminOnly, deleteProject);
 
 export default router;

@@ -1,5 +1,5 @@
 import express from "express";
-import protect, { requirePermission } from "../middleware/authMiddleware.js";
+import protect, { adminOnly } from "../middleware/authMiddleware.js";
 import {
   listTeams,
   getTeamById,
@@ -11,16 +11,11 @@ import {
 
 const router = express.Router();
 
-router.get("/", protect, requirePermission("team:view"), listTeams);
-router.get(
-  "/:id/dashboard",
-  protect,
-  requirePermission("team:view"),
-  getTeamDashboard,
-);
-router.get("/:id", protect, requirePermission("team:view"), getTeamById);
-router.post("/", protect, requirePermission("team:manage"), createTeam);
-router.put("/:id", protect, requirePermission("team:manage"), updateTeam);
-router.delete("/:id", protect, requirePermission("team:manage"), deleteTeam);
+router.get("/", protect, listTeams);
+router.get("/:id/dashboard", protect, getTeamDashboard);
+router.get("/:id", protect, getTeamById);
+router.post("/", protect, adminOnly, createTeam);
+router.put("/:id", protect, adminOnly, updateTeam);
+router.delete("/:id", protect, adminOnly, deleteTeam);
 
 export default router;

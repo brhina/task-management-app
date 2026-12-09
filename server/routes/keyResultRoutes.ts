@@ -1,5 +1,5 @@
 import express from "express";
-import protect, { orgAdminOnly } from "../middleware/authMiddleware.js";
+import protect, { adminOnly } from "../middleware/authMiddleware.js";
 import {
   listKeyResults,
   createKeyResult,
@@ -10,8 +10,8 @@ import {
 const router = express.Router();
 
 router.get("/", protect, listKeyResults);
-router.post("/", protect, orgAdminOnly, createKeyResult);
-router.put("/:id", protect, orgAdminOnly, updateKeyResult);
-router.delete("/:id", protect, orgAdminOnly, deleteKeyResult);
+router.post("/", protect, adminOnly, createKeyResult);
+router.put("/:id", protect, adminOnly, updateKeyResult);
+router.delete("/:id", protect, adminOnly, deleteKeyResult);
 
 export default router;

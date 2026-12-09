@@ -1,5 +1,5 @@
 import express from "express";
-import protect, { orgAdminOnly } from "../middleware/authMiddleware.js";
+import protect, { adminOnly } from "../middleware/authMiddleware.js";
 import {
   listMilestones,
   getMilestoneById,
@@ -13,9 +13,9 @@ const router = express.Router();
 
 router.get("/", protect, listMilestones);
 router.get("/:id", protect, getMilestoneById);
-router.post("/", protect, orgAdminOnly, createMilestone);
-router.put("/:id", protect, orgAdminOnly, updateMilestone);
-router.delete("/:id", protect, orgAdminOnly, deleteMilestone);
-router.put("/:id/tasks", protect, orgAdminOnly, linkMilestoneTasks);
+router.post("/", protect, adminOnly, createMilestone);
+router.put("/:id", protect, adminOnly, updateMilestone);
+router.delete("/:id", protect, adminOnly, deleteMilestone);
+router.put("/:id/tasks", protect, adminOnly, linkMilestoneTasks);
 
 export default router;

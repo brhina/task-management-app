@@ -1,8 +1,7 @@
 import express from "express";
 import {
   loginUser,
-  // Signup disabled — registerUser is turned off.
-  // registerUser,
+  registerUser,
   getUserProfile,
   updateUserProfile,
 } from "../controllers/authControllers.js";
@@ -12,8 +11,7 @@ import { AuthRequest } from "../middleware/authMiddleware.js";
 import { Response } from "express";
 import {
   validate,
-  // Signup disabled — registerSchema is unused.
-  // registerSchema,
+  registerSchema,
   loginSchema,
   updateProfileSchema,
 } from "../middleware/validate.js";
@@ -25,8 +23,7 @@ import {
 const router = express.Router();
 
 router.post("/login", validate(loginSchema), loginUser);
-// Signup disabled — self-service registration is turned off.
-// router.post("/register", validate(registerSchema), registerUser);
+router.post("/register", validate(registerSchema), registerUser);
 router.get("/profile", protect, getUserProfile);
 router.put(
   "/profile/:id",

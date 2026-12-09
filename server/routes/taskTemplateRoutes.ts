@@ -1,5 +1,5 @@
 import express from "express";
-import protect, { orgAdminOnly } from "../middleware/authMiddleware.js";
+import protect, { adminOnly } from "../middleware/authMiddleware.js";
 import {
   listTemplates,
   getTemplate,
@@ -13,9 +13,9 @@ const router = express.Router();
 
 router.get("/", protect, listTemplates);
 router.get("/:id", protect, getTemplate);
-router.post("/", protect, orgAdminOnly, createTemplate);
-router.put("/:id", protect, orgAdminOnly, updateTemplate);
-router.delete("/:id", protect, orgAdminOnly, deleteTemplate);
-router.post("/:id/create-task", protect, orgAdminOnly, createTaskFromTemplate);
+router.post("/", protect, adminOnly, createTemplate);
+router.put("/:id", protect, adminOnly, updateTemplate);
+router.delete("/:id", protect, adminOnly, deleteTemplate);
+router.post("/:id/create-task", protect, adminOnly, createTaskFromTemplate);
 
 export default router;

@@ -1,5 +1,5 @@
 import express from "express";
-import protect, { orgAdminOnly } from "../middleware/authMiddleware.js";
+import protect, { adminOnly } from "../middleware/authMiddleware.js";
 import {
   listAutomationRules,
   createAutomationRule,
@@ -10,11 +10,10 @@ import {
 
 const router = express.Router();
 
-router.get("/rules", protect, orgAdminOnly, listAutomationRules);
-router.post("/rules", protect, orgAdminOnly, createAutomationRule);
-router.put("/rules/:id", protect, orgAdminOnly, updateAutomationRule);
-router.delete("/rules/:id", protect, orgAdminOnly, deleteAutomationRule);
-
-router.post("/jobs/daily-summary", protect, orgAdminOnly, runDailySummaryJob);
+router.get("/rules", protect, adminOnly, listAutomationRules);
+router.post("/rules", protect, adminOnly, createAutomationRule);
+router.put("/rules/:id", protect, adminOnly, updateAutomationRule);
+router.delete("/rules/:id", protect, adminOnly, deleteAutomationRule);
+router.post("/jobs/daily-summary", protect, adminOnly, runDailySummaryJob);
 
 export default router;
